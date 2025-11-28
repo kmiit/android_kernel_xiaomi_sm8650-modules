@@ -1080,7 +1080,10 @@ static int cam_ife_csid_ver2_rx_err_top_half(
 			csid_hw->hw_intf->hw_idx,
 			csid_hw->counters.error_irq_count);
 
-		if (csid_hw->counters.error_irq_count > CAM_IFE_CSID_MAX_ERR_COUNT) {
+		if (csid_hw->counters.error_irq_count > CAM_IFE_CSID_MAX_ERR_COUNT ||
+			((status & IFE_CSID_VER2_RX_ERROR_CRC) &&
+			atomic_inc_return(&csid_hw->crc_error_count) >
+				csid_hw->crc_error_threshold)) {
 			csid_hw->flags.fatal_err_detected = true;
 			cam_ife_csid_ver2_stop_csi2_in_err(csid_hw);
 		}
@@ -3439,6 +3442,9 @@ int cam_ife_csid_ver2_reserve(void *hw_priv,
 	path_cfg->handle_camif_irq = reserve->handle_camif_irq;
 	csid_hw->flags.offline_mode = reserve->is_offline;
 	reserve->need_top_cfg = csid_reg->need_top_cfg;
+	/*add by xiaomi begin*/
+	csid_hw->crc_error_divisor = reserve->crc_error_divisor;
+	/*add by xiaomi end*/
 
 	CAM_DBG(CAM_ISP, "CSID[%u] Resource[id: %d name:%s] state %d cid %d",
 		csid_hw->hw_intf->hw_idx, reserve->res_id, res->res_name,
@@ -4176,6 +4182,18 @@ static void  cam_ife_csid_ver2_path_rup_aup(
 
 }
 
+static void cam_ife_csid_ver2_set_crc_threshold(
+	struct cam_ife_csid_ver2_hw *csid_hw, uint32_t width)
+{
+	uint32_t divisor = csid_hw->crc_error_divisor;
+
+	/* Xiaomi HAL can override the default threshold of 1% of the line width. */
+	if (!divisor || divisor > U16_MAX)
+		divisor = 100;
+
+	csid_hw->crc_error_threshold = width / divisor;
+}
+
 static int cam_ife_csid_ver2_program_rdi_path(
 	struct cam_ife_csid_ver2_hw           *csid_hw,
 	struct cam_isp_resource_node          *res,
@@ -4215,6 +4233,9 @@ static int cam_ife_csid_ver2_program_rdi_path(
 
 	mem_base = soc_info->reg_map[CAM_IFE_CSID_CLC_MEM_BASE_ID].mem_base;
 	path_cfg = (struct cam_ife_csid_ver2_path_cfg *)res->res_priv;
+	if (res->is_rdi_primary_res)
+		cam_ife_csid_ver2_set_crc_threshold(csid_hw, path_cfg->width);
+
 	if (!csid_hw->flags.offline_mode) {
 		CAM_DBG(CAM_ISP, "CSID:%u Rdi res: %d",
 			csid_hw->hw_intf->hw_idx, res->res_id);
@@ -4303,6 +4324,8 @@ static int cam_ife_csid_ver2_program_ipp_path(
 
 	mem_base = soc_info->reg_map[CAM_IFE_CSID_CLC_MEM_BASE_ID].mem_base;
 	path_cfg = (struct cam_ife_csid_ver2_path_cfg *)res->res_priv;
+	if (res->res_id == CAM_IFE_PIX_PATH_RES_IPP)
+		cam_ife_csid_ver2_set_crc_threshold(csid_hw, path_cfg->width);
 
 	cam_io_w_mb(path_cfg->epoch_cfg << path_reg->epoch0_shift_val,
 		mem_base + path_reg->epoch_irq_cfg_addr);
@@ -5276,6 +5299,7 @@ static int cam_ife_csid_ver2_disable_core(
 			csid_hw->hw_intf->hw_idx);
 
 	csid_hw->counters.error_irq_count = 0;
+	atomic_set(&csid_hw->crc_error_count, 0);
 	return rc;
 }
 
@@ -7109,6 +7133,7 @@ static int cam_ife_csid_ver2_process_cmd(void *hw_priv,
 				cmd_args)->node_res;
 			cam_ife_csid_ver2_print_hbi_vbi(csid_hw, res);
 		}
+		atomic_set(&csid_hw->crc_error_count, 0);
 		break;
 	case CAM_IFE_CSID_SET_CSID_DEBUG:
 		rc = cam_ife_csid_ver2_set_debug(csid_hw,
@@ -7625,6 +7650,7 @@ int cam_ife_csid_hw_ver2_init(struct cam_hw_intf *hw_intf,
 	}
 	csid_hw->debug_info.debug_val = 0;
 	csid_hw->counters.error_irq_count = 0;
+	atomic_set(&csid_hw->crc_error_count, 0);
 
 	return 0;
 
