@@ -1,6 +1,10 @@
 ifneq ($(KERNELRELEASE),)
 	goodix_fod-objs := gf_spi.o platform.o netlink.o
+ifeq ($(CONFIG_TARGET_PRODUCT_SHENNONG), y)
+	obj-m += goodix_fod.o
+else
 	obj-$(CONFIG_FINGERPRINT_GOODIX_FOD) += goodix_fod.o
+endif
 else
 	KDIR = $(OUT)/obj/KERNEL_OBJ
 	CROSS_COMPILE = $(ANDROID_TOOLCHAIN)/aarch64-linux-android-
