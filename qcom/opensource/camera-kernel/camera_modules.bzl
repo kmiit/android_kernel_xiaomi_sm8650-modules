@@ -219,6 +219,7 @@ def _define_module(target, variant, lunch_target=None):
                     "drivers/cam_sensor_module/cam_ois/cam_ois_core.c",
                     "drivers/cam_sensor_module/cam_ois/cam_ois_soc.c",
                     "drivers/cam_sensor_module/cam_ois/bu24721.c",
+                    "drivers/cam_sensor_module/cam_ois/sem1217s.c",
                     "drivers/cam_sensor_module/cam_ois/s10.c",
                     "drivers/cam_sensor_module/cam_sensor/cam_sensor_dev.c",
                     "drivers/cam_sensor_module/cam_sensor/cam_sensor_core.c",

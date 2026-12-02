@@ -11,6 +11,7 @@
 #include "cam_ois_core.h"
 #include "bu24721.h"
 #include "s10.h"
+#include "sem1217s.h"
 
 #define CAM_OIS_PACKET_NOP 127
 
@@ -1485,7 +1486,7 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		}
 
 		if (o_ctrl->opcode.customized_ois_flag) {
-			/* The two OEM downloaders keep mutable register tables. */
+			/* The OEM downloaders keep mutable register tables. */
 			mutex_lock(&ois_firmware_lock);
 			switch (o_ctrl->opcode.customized_ois_flag) {
 			case 1:
@@ -1493,6 +1494,9 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 				break;
 			case 2:
 				rc = bu24721_ois_pkt_download(o_ctrl);
+				break;
+			case 3:
+				rc = sem1217s_ois_fw_download(o_ctrl);
 				break;
 			default:
 				rc = -EINVAL;
