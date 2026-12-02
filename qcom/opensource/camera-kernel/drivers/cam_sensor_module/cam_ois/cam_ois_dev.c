@@ -165,7 +165,29 @@ static struct v4l2_subdev_ops cam_ois_subdev_ops = {
 
 static int cam_ois_init_subdev_param(struct cam_ois_ctrl_t *o_ctrl)
 {
-	int rc = 0;
+	int rc = 0, i;
+
+	mutex_init(&o_ctrl->ois_mutex);
+	cam_parklens_init(&o_ctrl->parklens);
+	INIT_LIST_HEAD(&(o_ctrl->i2c_init_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_calib_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_fwinit_data.list_head));
+	for (i = 0; i < MAX_OIS_FW_COUNT; i++) {
+		INIT_LIST_HEAD(&(o_ctrl->i2c_fw_init_data[i].list_head));
+		INIT_LIST_HEAD(&(o_ctrl->i2c_fw_finalize_data[i].list_head));
+	}
+	INIT_LIST_HEAD(&(o_ctrl->i2c_fw_version_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_mode_data.list_head));
+	INIT_LIST_HEAD(&(o_ctrl->i2c_time_data.list_head));
+	for (i = 0; i < MAX_PER_FRAME_ARRAY; i++)
+		INIT_LIST_HEAD(&o_ctrl->pwm_settings[i].list_head);
+
+	o_ctrl->bridge_intf.device_hdl = -1;
+	o_ctrl->bridge_intf.link_hdl = -1;
+	o_ctrl->bridge_intf.ops.get_dev_info = cam_ois_publish_dev_info;
+	o_ctrl->bridge_intf.ops.link_setup = cam_ois_establish_link;
+	o_ctrl->bridge_intf.ops.apply_req = cam_ois_apply_request;
+	o_ctrl->bridge_intf.ops.flush_req = cam_ois_flush_request;
 
 	o_ctrl->v4l2_dev_str.internal_ops = &cam_ois_internal_ops;
 	o_ctrl->v4l2_dev_str.ops = &cam_ois_subdev_ops;
@@ -235,7 +257,6 @@ static int cam_ois_i2c_component_bind(struct device *dev,
 
 	cam_sensor_module_add_i2c_device((void *) o_ctrl, CAM_SENSOR_OIS);
 
-	mutex_init(&(o_ctrl->ois_mutex));
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
 
 	return rc;
@@ -338,7 +359,7 @@ static int cam_ois_i2c_driver_remove(struct i2c_client *client)
 static int cam_ois_component_bind(struct device *dev,
 	struct device *master_dev, void *data)
 {
-	int32_t                         rc = 0, i = 0;
+	int32_t                         rc = 0;
 	struct cam_ois_ctrl_t          *o_ctrl = NULL;
 	struct cam_ois_soc_private     *soc_private = NULL;
 	bool                            i3c_i2c_target;
@@ -376,17 +397,7 @@ static int cam_ois_component_bind(struct device *dev,
 
 	memset(&o_ctrl->fw_info, 0, sizeof(struct cam_cmd_ois_fw_info));
 
-	INIT_LIST_HEAD(&(o_ctrl->i2c_init_data.list_head));
-	INIT_LIST_HEAD(&(o_ctrl->i2c_calib_data.list_head));
-	INIT_LIST_HEAD(&(o_ctrl->i2c_fwinit_data.list_head));
-	for (i = 0; i < MAX_OIS_FW_COUNT; i++) {
-		INIT_LIST_HEAD(&(o_ctrl->i2c_fw_init_data[i].list_head));
-		INIT_LIST_HEAD(&(o_ctrl->i2c_fw_finalize_data[i].list_head));
-	}
-	INIT_LIST_HEAD(&(o_ctrl->i2c_fw_version_data.list_head));
-	INIT_LIST_HEAD(&(o_ctrl->i2c_mode_data.list_head));
-	INIT_LIST_HEAD(&(o_ctrl->i2c_time_data.list_head));
-	mutex_init(&(o_ctrl->ois_mutex));
+
 	rc = cam_ois_driver_soc_init(o_ctrl);
 	if (rc) {
 		CAM_ERR(CAM_OIS, "failed: soc init rc %d", rc);

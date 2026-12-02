@@ -27,6 +27,7 @@
 #include "cam_soc_util.h"
 #include "cam_debug_util.h"
 #include "cam_context.h"
+#include "cam_parklens.h"
 
 #define NUM_MASTERS 2
 #define NUM_QUEUES 2
@@ -110,6 +111,7 @@ struct cam_actuator_ctrl_t {
 	struct camera_io_master io_master_info;
 	struct cam_hw_soc_info soc_info;
 	struct mutex actuator_mutex;
+	struct cam_parklens parklens;
 	bool is_i3c_device;
 	uint32_t id;
 	enum cam_actuator_apply_state_t setting_apply_state;

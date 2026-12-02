@@ -154,6 +154,7 @@ static int cam_actuator_init_subdev(struct cam_actuator_ctrl_t *a_ctrl)
 {
 	int rc = 0;
 
+	cam_parklens_init(&a_ctrl->parklens);
 	a_ctrl->v4l2_dev_str.internal_ops =
 		&cam_actuator_internal_ops;
 	a_ctrl->v4l2_dev_str.ops =

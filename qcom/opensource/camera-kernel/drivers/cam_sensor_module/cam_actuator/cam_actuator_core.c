@@ -305,6 +305,7 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 
 	CAM_DBG(CAM_ACTUATOR, "Request Id: %lld", apply->request_id);
 	mutex_lock(&(a_ctrl->actuator_mutex));
+	flush_work(&a_ctrl->parklens.work);
 	if ((apply->request_id ==
 		a_ctrl->i2c_data.per_frame[request_id].request_id) &&
 		(a_ctrl->i2c_data.per_frame[request_id].is_settings_valid)
@@ -713,6 +714,18 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			goto end;
 		}
 		break;
+	case CAM_ACTUATOR_PACKET_OPCODE_PARKLENS:
+		if (a_ctrl->cam_act_state < CAM_ACTUATOR_CONFIG ||
+			!csl_packet->num_cmd_buf) {
+			rc = -EINVAL;
+			goto end;
+		}
+
+		cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)&csl_packet->payload +
+			csl_packet->cmd_buf_offset);
+		rc = cam_parklens_queue(&a_ctrl->parklens, a_ctrl->soc_info.dev,
+			&a_ctrl->io_master_info, cmd_desc, 10);
+		break;
 	case CAM_ACTUATOR_PACKET_OPCODE_READ: {
 		uint64_t qtime_ns;
 		struct cam_buf_io_cfg *io_cfg;
@@ -816,6 +829,7 @@ void cam_actuator_shutdown(struct cam_actuator_ctrl_t *a_ctrl)
 	struct cam_sensor_power_ctrl_t *power_info =
 		&soc_private->power_info;
 
+	flush_work(&a_ctrl->parklens.work);
 	if (a_ctrl->cam_act_state == CAM_ACTUATOR_INIT)
 		return;
 
@@ -873,6 +887,7 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 	CAM_DBG(CAM_ACTUATOR, "Opcode to Actuator: %d", cmd->op_code);
 
 	mutex_lock(&(a_ctrl->actuator_mutex));
+	flush_work(&a_ctrl->parklens.work);
 	switch (cmd->op_code) {
 	case CAM_ACQUIRE_DEV: {
 		struct cam_sensor_acquire_dev actuator_acq_dev;

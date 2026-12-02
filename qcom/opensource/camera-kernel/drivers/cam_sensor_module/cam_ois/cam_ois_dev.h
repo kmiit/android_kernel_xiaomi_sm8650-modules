@@ -22,6 +22,7 @@
 #include <cam_subdev.h>
 #include "cam_soc_util.h"
 #include "cam_context.h"
+#include "cam_parklens.h"
 
 #define DEFINE_MSM_MUTEX(mutexname) \
 	static struct mutex mutexname = __MUTEX_INITIALIZER(mutexname)
@@ -103,6 +104,7 @@ struct cam_ois_ctrl_t {
 	char device_name[CAM_CTX_DEV_NAME_MAX_LENGTH];
 	struct platform_device *pdev;
 	struct mutex ois_mutex;
+	struct cam_parklens parklens;
 	struct cam_hw_soc_info soc_info;
 	struct camera_io_master io_master_info;
 	enum cci_i2c_master_t cci_i2c_master;
@@ -115,9 +117,11 @@ struct cam_ois_ctrl_t {
 	struct i2c_settings_array i2c_calib_data;
 	struct i2c_settings_array i2c_mode_data;
 	struct i2c_settings_array i2c_time_data;
+	struct i2c_settings_array pwm_settings[MAX_PER_FRAME_ARRAY];
+	uint64_t last_pwm_flush;
 	enum msm_camera_device_type_t ois_device_type;
 	enum cam_ois_state cam_ois_state;
-	char ois_name[32];
+	char ois_name[MAX_OIS_NAME_SIZE];
 	uint8_t ois_fw_flag;
 	uint8_t is_ois_calib;
 	struct cam_ois_opcode opcode;

@@ -64,6 +64,7 @@ enum cam_debug_module_id {
 	CAM_SENSOR_UTIL,         /* bit 35 */
 	CAM_SYNX,                /* bit 36 */
 	CAM_APERTURE = 60,
+	MI_PARKLENS = 61,
 	CAM_DBG_MOD_MAX
 };
 
@@ -125,6 +126,7 @@ static const char *cam_debug_mod_name[CAM_DBG_MOD_MAX] = {
 	[CAM_SENSOR_UTIL] = "CAM-SENSOR-UTIL",
 	[CAM_SYNX]        = "CAM_SYNX",
 	[CAM_APERTURE]    = "CAM-APERTURE",
+	[MI_PARKLENS]     = "MI-CAM-PARKLENS",
 };
 
 #define ___CAM_DBG_MOD_NAME(module_id)                                      \
@@ -166,7 +168,8 @@ __builtin_choose_expr(((module_id) == CAM_DMA_FENCE), "CAM-DMA-FENCE",      \
 __builtin_choose_expr(((module_id) == CAM_SENSOR_UTIL), "CAM-SENSOR-UTIL",      \
 __builtin_choose_expr(((module_id) == CAM_SYNX), "CAM-SYNX",                \
 __builtin_choose_expr(((module_id) == CAM_APERTURE), "CAM-APERTURE",          \
-"CAMERA"))))))))))))))))))))))))))))))))))))))
+__builtin_choose_expr(((module_id) == MI_PARKLENS), "MI-CAM-PARKLENS",        \
+"CAMERA")))))))))))))))))))))))))))))))))))))))
 
 #define CAM_DBG_MOD_NAME(module_id) \
 ((module_id < CAM_DBG_MOD_MAX) ? cam_debug_mod_name[module_id] : "CAMERA")
