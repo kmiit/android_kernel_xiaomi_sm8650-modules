@@ -29,6 +29,7 @@
 #define MAX_I3C_DEVICE_ID_ENTRIES              (MAX_CAMERAS * 2)
 
 #define CAM_SENSOR_NAME    "cam-sensor"
+#define CAM_APERTURE_NAME "cam-aperture"
 #define CAM_ACTUATOR_NAME  "cam-actuator"
 #define CAM_CSIPHY_NAME    "cam-csiphy"
 #define CAM_FLASH_NAME     "cam-flash"
@@ -94,6 +95,7 @@ enum sensor_sub_module {
 	SUB_MODULE_CSIPHY,
 	SUB_MODULE_OIS,
 	SUB_MODULE_EXT,
+	SUB_MODULE_APERTURE,
 	SUB_MODULE_MAX,
 };
 

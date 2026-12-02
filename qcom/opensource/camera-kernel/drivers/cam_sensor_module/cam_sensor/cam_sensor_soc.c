@@ -41,6 +41,16 @@ int32_t cam_sensor_get_sub_module_index(struct device_node *of_node,
 		of_node_put(src_node);
 	}
 
+	src_node = of_parse_phandle(of_node, "aperture-src", 0);
+	if (src_node) {
+		rc = of_property_read_u32(src_node, "cell-index", &val);
+		of_node_put(src_node);
+		if (rc)
+			return rc;
+
+		sensor_info->subdev_id[SUB_MODULE_APERTURE] = val;
+	}
+
 	src_node = of_parse_phandle(of_node, "ois-src", 0);
 	if (!src_node) {
 		CAM_DBG(CAM_SENSOR, "src_node NULL");

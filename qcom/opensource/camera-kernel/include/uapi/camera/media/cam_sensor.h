@@ -83,6 +83,12 @@ enum cam_ois_packet_opcodes {
 	CAM_OIS_PACKET_OPCODE_WRITE_TIME
 };
 
+enum cam_aperture_packet_opcodes {
+	CAM_APERTURE_PACKET_OPCODE_INIT,
+	CAM_APERTURE_PACKET_SWITCH,
+	CAM_APERTURE_PACKET_OPCODE_READ,
+};
+
 enum camera_sensor_i2c_op_code {
 	CAMERA_SENSOR_I2C_OP_INVALID,
 	CAMERA_SENSOR_I2C_OP_RNDM_WR,
@@ -125,6 +131,7 @@ enum cam_sensor_packet_opcodes {
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_REG_BANK_UNLOCK,
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_REG_BANK_LOCK,
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_BUBBLE_UPDATE,
+	CAM_SENSOR_PACKET_OPCODE_SENSOR_WRITE,
 	CAM_SENSOR_PACKET_OPCODE_SENSOR_NOP = 127,
 };
 
@@ -246,6 +253,8 @@ enum tpg_cfa_arrangement_t {
  * @ois_slot_id      :  OIS slot id which connected to sensor
  * @flash_slot_id    :  Flash slot id which connected to sensor
  * @csiphy_slot_id   :  CSIphy slot id which connected to sensor
+ * @aperture_slot_id :  Aperture subdevice slot
+ * @oem_capabilities :  OEM capability data
  *
  */
 struct  cam_sensor_query_cap {
@@ -259,6 +268,8 @@ struct  cam_sensor_query_cap {
 	__u32        ois_slot_id;
 	__u32        flash_slot_id;
 	__u32        csiphy_slot_id;
+	__u32        aperture_slot_id;
+	__u32        oem_capabilities[15];
 } __attribute__((packed));
 
 /**
@@ -286,6 +297,11 @@ struct cam_csiphy_query_cap {
 struct cam_actuator_query_cap {
 	__u32            slot_info;
 	__u32            reserved;
+} __attribute__((packed));
+
+struct cam_aperture_query_cap {
+	__u32 slot_info;
+	__u32 reserved;
 } __attribute__((packed));
 
 /**

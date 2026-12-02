@@ -249,6 +249,8 @@ static int32_t cam_sensor_pkt_parse(struct cam_sensor_ctrl_t *s_ctrl,
 	struct cam_packet *csl_packet_u = NULL;
 	struct cam_cmd_buf_desc *cmd_desc = NULL;
 	struct cam_buf_io_cfg *io_cfg = NULL;
+	struct i2c_settings_array write_settings = { 0 };
+	struct i2c_settings_list *i2c_list;
 	struct i2c_settings_array *i2c_reg_settings = NULL;
 	size_t len_of_buff = 0;
 	size_t remain_len = 0;
@@ -453,6 +455,17 @@ static int32_t cam_sensor_pkt_parse(struct cam_sensor_ctrl_t *s_ctrl,
 			csl_packet->header.request_id);
 		break;
 	}
+	case CAM_SENSOR_PACKET_OPCODE_SENSOR_WRITE:
+		if (s_ctrl->sensor_state < CAM_SENSOR_CONFIG ||
+			!csl_packet->num_cmd_buf) {
+			rc = -EINVAL;
+			goto end;
+		}
+
+		INIT_LIST_HEAD(&write_settings.list_head);
+		write_settings.is_settings_valid = 1;
+		i2c_reg_settings = &write_settings;
+		break;
 	case CAM_SENSOR_PACKET_OPCODE_SENSOR_NOP: {
 		if ((s_ctrl->sensor_state == CAM_SENSOR_INIT) ||
 			(s_ctrl->sensor_state == CAM_SENSOR_ACQUIRE)) {
@@ -492,6 +505,14 @@ static int32_t cam_sensor_pkt_parse(struct cam_sensor_ctrl_t *s_ctrl,
 		if (rc < 0) {
 			CAM_ERR(CAM_SENSOR, "Fail parsing I2C Pkt: %d", rc);
 			goto end;
+		}
+		if (i2c_reg_settings == &write_settings && !s_ctrl->hw_no_ops) {
+			list_for_each_entry(i2c_list, &write_settings.list_head, list) {
+				rc = cam_sensor_util_i2c_apply_setting(&s_ctrl->io_master_info,
+					i2c_list);
+				if (rc)
+					goto end;
+			}
 		}
 		break;
 	case CAM_SENSOR_PACKET_GENERIC_BLOB:
@@ -569,6 +590,8 @@ static int32_t cam_sensor_pkt_parse(struct cam_sensor_ctrl_t *s_ctrl,
 	}
 
 end:
+	if (write_settings.is_settings_valid)
+		delete_request(&write_settings);
 	cam_common_mem_free(csl_packet);
 put_ref:
 	cam_mem_put_cpu_buf(config.packet_handle);
@@ -940,6 +963,8 @@ void cam_sensor_query_cap(struct cam_sensor_ctrl_t *s_ctrl,
 		s_ctrl->sensordata->subdev_id[SUB_MODULE_LED_FLASH];
 	query_cap->ois_slot_id =
 		s_ctrl->sensordata->subdev_id[SUB_MODULE_OIS];
+	query_cap->aperture_slot_id =
+		s_ctrl->sensordata->subdev_id[SUB_MODULE_APERTURE];
 	query_cap->slot_info =
 		s_ctrl->soc_info.index;
 }
@@ -1378,7 +1403,7 @@ int32_t cam_sensor_driver_cmd(struct cam_sensor_ctrl_t *s_ctrl,
 	}
 		break;
 	case CAM_QUERY_CAP: {
-		struct  cam_sensor_query_cap sensor_cap;
+		struct cam_sensor_query_cap sensor_cap = { 0 };
 
 		CAM_DBG(CAM_SENSOR, "%s Sensor Queried", s_ctrl->sensor_name);
 		cam_sensor_query_cap(s_ctrl, &sensor_cap);
