@@ -608,7 +608,7 @@ int cam_sensor_i2c_command_parser(
 	int32_t num_cmd_buffers,
 	struct cam_buf_io_cfg *io_cfg)
 {
-	int16_t                   rc = 0, i = 0;
+	int                       rc = 0, i;
 	size_t                    len_of_buff = 0;
 	uintptr_t                 generic_ptr;
 	uint16_t                  cmd_length_in_bytes = 0;
