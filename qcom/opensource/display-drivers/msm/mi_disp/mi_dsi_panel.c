@@ -11,6 +11,7 @@
 #include <linux/of_gpio.h>
 #include <linux/rtc.h>
 #include <linux/pm_wakeup.h>
+#include <linux/swab.h>
 #include <video/mipi_display.h>
 #include <drm/mi_disp.h>
 
@@ -4254,6 +4255,37 @@ bool mi_dsi_panel_is_need_tx_cmd(u32 feature_id)
 	}
 }
 
+static int mi_dsi_panel_set_fast_brightness_locked(struct dsi_panel *panel,
+						  u32 bl_lvl)
+{
+	struct mipi_dsi_device *dsi = &panel->mipi_device;
+	const struct dsi_backlight_config *bl = &panel->bl_config;
+	unsigned long mode_flags = dsi->mode_flags;
+	u16 brightness;
+	int rc;
+
+	if (bl->type != DSI_BACKLIGHT_DCS)
+		return -EOPNOTSUPP;
+
+	if (bl_lvl > U16_MAX)
+		return -EINVAL;
+
+	brightness = bl_lvl;
+	if (bl->bl_inverted_dbv)
+		brightness = swab16(brightness);
+
+	if (bl->lp_mode)
+		dsi->mode_flags |= MIPI_DSI_MODE_LPM;
+
+	rc = mipi_dsi_dcs_set_display_brightness(dsi, brightness);
+	dsi->mode_flags = mode_flags;
+
+	if (rc < 0)
+		DISP_ERROR("failed to set fast brightness:%u, rc:%d\n", bl_lvl, rc);
+
+	return rc;
+}
+
 int mi_dsi_panel_set_disp_param(struct dsi_panel *panel, struct disp_feature_ctl *ctl)
 {
 	int rc = 0;
@@ -4525,6 +4557,9 @@ int mi_dsi_panel_set_disp_param(struct dsi_panel *panel, struct disp_feature_ctl
 		panel->mi_cfg.last_bl_level = ctl->feature_val;
 		dsi_panel_update_backlight(panel, panel->mi_cfg.last_bl_level);
 		break;
+	case DISP_FEATURE_FAST_BRIGHTNESS:
+		rc = mi_dsi_panel_set_fast_brightness_locked(panel, ctl->feature_val);
+		break;
 	default:
 		DISP_ERROR("invalid feature argument: %d\n", ctl->feature_id);
 		break;
@@ -4581,6 +4616,9 @@ ssize_t mi_dsi_panel_show_disp_param(struct dsi_panel *panel,
 	mutex_lock(&panel->panel_lock);
 	mi_cfg = &panel->mi_cfg;
 	for (i = DISP_FEATURE_DIMMING; i < DISP_FEATURE_MAX; i++) {
+		if (!is_support_disp_feature_id(i))
+			continue;
+
 		count += snprintf(buf + count, size - count, "%036s[%02d]: %d\n",
 				get_disp_feature_id_name(i), i, mi_cfg->feature_val[i]);
 

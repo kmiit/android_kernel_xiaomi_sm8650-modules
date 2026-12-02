@@ -59,6 +59,7 @@ enum disp_feature_id {
 	DISP_FEATURE_BIST_MODE_COLOR = 30,
 	DISP_FEATURE_ROUND_MODE = 31,
 	DISP_FEATURE_GAMUT = 32,
+	DISP_FEATURE_FAST_BRIGHTNESS = 42,
 	DISP_FEATURE_MAX,
 };
 
@@ -490,10 +491,8 @@ static inline const char *get_disp_event_type_name(__u32 event_type)
 
 static inline int is_support_disp_feature_id(__u32 feature_id)
 {
-	if (feature_id < DISP_FEATURE_MAX)
-		return 1;
-	else
-		return 0;
+	return feature_id <= DISP_FEATURE_GAMUT ||
+		feature_id == DISP_FEATURE_FAST_BRIGHTNESS;
 }
 
 static inline const char *get_local_hbm_state_name(int state)
@@ -619,6 +618,8 @@ static inline const char *get_disp_feature_id_name(__u32 feature_id)
 		return "round_mode";
 	case DISP_FEATURE_GAMUT:
 		return "gamut";
+	case DISP_FEATURE_FAST_BRIGHTNESS:
+		return "fast_brightness";
 	default:
 		return "Unknown";
 	}
@@ -793,10 +794,8 @@ static inline const char *getDispEventTypeName(__u32 event_type)
 
 static inline int isSupportDispFeatureId(__u32 feature_id)
 {
-	if (feature_id < DISP_FEATURE_MAX)
-		return 1;
-	else
-		return 0;
+	return feature_id <= DISP_FEATURE_GAMUT ||
+		feature_id == DISP_FEATURE_FAST_BRIGHTNESS;
 }
 
 static inline const char *getLocalHbmStateName(int state)
@@ -922,6 +921,8 @@ static inline const char *getDispFeatureIdName(__u32 feature_id)
 		return "round_mode";
 	case DISP_FEATURE_GAMUT:
 		return "gamut";
+	case DISP_FEATURE_FAST_BRIGHTNESS:
+		return "fast_brightness";
 	default:
 		return "Unknown";
 	}
