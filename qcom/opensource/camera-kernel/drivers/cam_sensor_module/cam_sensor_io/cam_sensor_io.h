@@ -69,6 +69,7 @@ int32_t camera_io_dev_read_seq(struct camera_io_master *io_master_info,
  * This API initializes the I2C/SPI master based on master type
  */
 int32_t camera_io_init(struct camera_io_master *io_master_info);
+struct mutex *camera_io_lock_cci_power(struct camera_io_master *io_master);
 
 /**
  * @io_master_info: I2C/SPI master information

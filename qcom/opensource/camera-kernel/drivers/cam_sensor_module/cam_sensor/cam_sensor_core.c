@@ -1703,6 +1703,7 @@ int cam_sensor_power(struct v4l2_subdev *sd, int on)
 int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 {
 	int rc = 0;
+	struct mutex *power_lock;
 	struct cam_sensor_power_ctrl_t *power_info;
 	struct cam_camera_slave_info   *slave_info;
 	struct cam_hw_soc_info         *soc_info = &s_ctrl->soc_info;
@@ -1747,8 +1748,11 @@ int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 	if (s_ctrl->io_master_info.master_type == I3C_MASTER)
 		i3c_probe_completion = cam_sensor_get_i3c_completion(s_ctrl->soc_info.index);
 
+	power_lock = camera_io_lock_cci_power(&s_ctrl->io_master_info);
 	rc = cam_sensor_core_power_up(power_info, soc_info, i3c_probe_completion);
 	if (rc < 0) {
+		if (power_lock)
+			mutex_unlock(power_lock);
 		CAM_ERR(CAM_SENSOR, "core power up failed:%d", rc);
 		cam_req_mgr_notify_hw_issue(s_ctrl->bridge_intf.session_hdl,
 			s_ctrl->bridge_intf.device_hdl, s_ctrl->bridge_intf.link_hdl,
@@ -1757,20 +1761,16 @@ int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 		return rc;
 	}
 
-	rc = camera_io_init(&(s_ctrl->io_master_info));
+	rc = camera_io_init(&s_ctrl->io_master_info);
 	if (rc < 0) {
 		CAM_ERR(CAM_SENSOR, "cci_init failed: rc: %d", rc);
-		goto cci_failure;
+		if (cam_sensor_util_power_down(power_info, soc_info))
+			CAM_ERR(CAM_SENSOR, "Power down failure");
 	}
+	if (power_lock)
+		mutex_unlock(power_lock);
 
 	return rc;
-
-cci_failure:
-	if (cam_sensor_util_power_down(power_info, soc_info))
-		CAM_ERR(CAM_SENSOR, "power down failure");
-
-	return rc;
-
 }
 
 int cam_sensor_power_down(struct cam_sensor_ctrl_t *s_ctrl)

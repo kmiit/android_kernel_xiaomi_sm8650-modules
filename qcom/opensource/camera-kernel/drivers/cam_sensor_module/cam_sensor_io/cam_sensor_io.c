@@ -9,6 +9,20 @@
 #include "cam_sensor_i3c.h"
 #include <linux/pm_runtime.h>
 
+struct mutex *camera_io_lock_cci_power(struct camera_io_master *io_master)
+{
+	struct mutex *lock;
+
+	if (io_master->master_type != CCI_MASTER)
+		return NULL;
+
+	lock = cam_cci_get_power_lock(io_master->cci_client);
+	if (lock)
+		mutex_lock(lock);
+
+	return lock;
+}
+
 int32_t camera_io_dev_poll(struct camera_io_master *io_master_info,
 	uint32_t addr, uint16_t data, uint32_t data_mask,
 	enum camera_sensor_i2c_type addr_type,

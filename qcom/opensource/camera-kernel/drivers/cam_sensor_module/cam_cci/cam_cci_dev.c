@@ -25,6 +25,7 @@ struct cci_irq_data {
 };
 
 static struct v4l2_subdev *g_cci_subdev[MAX_CCI] = { 0 };
+static struct mutex cci_power_locks[MAX_CCI][MASTER_MAX];
 static struct dentry *debugfs_root;
 static struct cci_irq_data cci_irq_queue[QUEUE_SIZE] = { 0 };
 static int32_t head;
@@ -46,6 +47,15 @@ struct v4l2_subdev *cam_cci_get_subdev(int cci_dev_index)
 			cci_dev_index, MAX_CCI);
 
 	return sub_device;
+}
+
+struct mutex *cam_cci_get_power_lock(struct cam_sensor_cci_client *client)
+{
+	if (!client || client->cci_device >= MAX_CCI ||
+		(unsigned int)client->cci_i2c_master >= MASTER_MAX)
+		return NULL;
+
+	return &cci_power_locks[client->cci_device][client->cci_i2c_master];
 }
 
 static long cam_cci_subdev_ioctl(struct v4l2_subdev *sd,
@@ -859,6 +869,12 @@ struct platform_driver cci_driver = {
 
 int cam_cci_init_module(void)
 {
+	int index, master;
+
+	for (index = 0; index < MAX_CCI; index++)
+		for (master = 0; master < MASTER_MAX; master++)
+			mutex_init(&cci_power_locks[index][master]);
+
 	return platform_driver_register(&cci_driver);
 }
 

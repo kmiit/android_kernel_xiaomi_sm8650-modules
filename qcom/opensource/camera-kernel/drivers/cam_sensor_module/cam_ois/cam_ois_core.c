@@ -216,6 +216,7 @@ static int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
 {
 	int32_t                         rc = 0;
 	struct cam_sensor_power_ctrl_t  *power_info;
+	struct mutex *power_lock;
 	struct cam_hw_soc_info          *soc_info =
 		&o_ctrl->soc_info;
 	struct cam_ois_soc_private *soc_private;
@@ -235,13 +236,17 @@ static int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
 		return -EINVAL;
 	}
 
+	power_lock = camera_io_lock_cci_power(&o_ctrl->io_master_info);
 	rc = cam_sensor_util_power_down(power_info, soc_info);
+	if (!rc)
+		camera_io_release(&o_ctrl->io_master_info);
+	if (power_lock)
+		mutex_unlock(power_lock);
 	if (rc) {
 		CAM_ERR(CAM_OIS, "power down the core is failed:%d", rc);
 		return rc;
 	}
 
-	camera_io_release(&o_ctrl->io_master_info);
 	o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
 
 	return rc;

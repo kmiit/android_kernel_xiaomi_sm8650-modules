@@ -132,6 +132,7 @@ static int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 {
 	int32_t rc = 0;
 	struct cam_sensor_power_ctrl_t *power_info;
+	struct mutex *power_lock;
 	struct cam_hw_soc_info *soc_info = &a_ctrl->soc_info;
 	struct cam_actuator_soc_private  *soc_private;
 
@@ -149,13 +150,17 @@ static int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
 		CAM_ERR(CAM_ACTUATOR, "failed: power_info %pK", power_info);
 		return -EINVAL;
 	}
+	power_lock = camera_io_lock_cci_power(&a_ctrl->io_master_info);
 	rc = cam_sensor_util_power_down(power_info, soc_info);
+	if (!rc)
+		camera_io_release(&a_ctrl->io_master_info);
+	if (power_lock)
+		mutex_unlock(power_lock);
 	if (rc) {
 		CAM_ERR(CAM_ACTUATOR, "power down the core is failed:%d", rc);
 		return rc;
 	}
 
-	camera_io_release(&a_ctrl->io_master_info);
 
 	return rc;
 }

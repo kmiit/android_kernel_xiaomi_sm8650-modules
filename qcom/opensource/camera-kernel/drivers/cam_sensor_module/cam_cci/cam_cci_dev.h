@@ -319,6 +319,7 @@ irqreturn_t cam_cci_irq(int irq_num, void *data);
 irqreturn_t cam_cci_threaded_irq(int irq_num, void *data);
 
 struct v4l2_subdev *cam_cci_get_subdev(int cci_dev_index);
+struct mutex *cam_cci_get_power_lock(struct cam_sensor_cci_client *client);
 void cam_cci_dump_registers(struct cci_device *cci_dev,
 		enum cci_i2c_master_t master, enum cci_i2c_queue_t queue);
 
