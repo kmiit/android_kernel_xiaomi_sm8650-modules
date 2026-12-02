@@ -567,6 +567,16 @@ static int cam_ois_queue_request(struct cam_ois_ctrl_t *o_ctrl, struct cam_packe
 	return rc;
 }
 
+void cam_ois_release_fw_cache(struct cam_ois_ctrl_t *o_ctrl)
+{
+	int i;
+
+	for (i = 0; i < CAM_OIS_FW_SEGMENT_COUNT; i++) {
+		release_firmware(o_ctrl->fw_cache[i]);
+		o_ctrl->fw_cache[i] = NULL;
+	}
+}
+
 static int cam_ois_slaveInfo_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
 	uint32_t *cmd_buf, size_t len)
 {
@@ -598,6 +608,9 @@ static int cam_ois_slaveInfo_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
 
 	o_ctrl->ois_fw_flag = ois_info->ois_fw_flag;
 	o_ctrl->is_ois_calib = ois_info->is_ois_calib;
+	if (!ois_info->opcode.fw_mem_store ||
+	    strncmp(o_ctrl->ois_name, ois_info->ois_name, sizeof(o_ctrl->ois_name) - 1))
+		cam_ois_release_fw_cache(o_ctrl);
 	strscpy(o_ctrl->ois_name, ois_info->ois_name, sizeof(o_ctrl->ois_name));
 	memcpy(&o_ctrl->opcode, &ois_info->opcode, sizeof(o_ctrl->opcode));
 
@@ -933,28 +946,38 @@ static int cam_ois_fw_info_pkt_parser(struct cam_ois_ctrl_t *o_ctrl,
 }
 
 static int cam_ois_download_segment(struct cam_ois_ctrl_t *o_ctrl,
-	const char *suffix, uint32_t reg_addr)
+	enum cam_ois_fw_segment segment, uint32_t reg_addr)
 {
+	static const char * const suffixes[] = {
+		[CAM_OIS_FW_PROG] = ".prog",
+		[CAM_OIS_FW_COEFF] = ".coeff",
+		[CAM_OIS_FW_MEM] = ".mem",
+	};
 	struct cam_sensor_i2c_reg_setting setting = {
 		.addr_type = o_ctrl->opcode.fw_addr_type ?: CAMERA_SENSOR_I2C_TYPE_BYTE,
 		.data_type = CAMERA_SENSOR_I2C_TYPE_BYTE,
 	};
-	const struct firmware *fw;
+	const struct firmware *fw = o_ctrl->fw_cache[segment];
 	char name[MAX_OIS_NAME_SIZE + sizeof(".coeff")];
 	size_t chunk_size, offset, i;
 	int rc;
 
-	snprintf(name, sizeof(name), "%s%s", o_ctrl->ois_name, suffix);
-	rc = request_firmware(&fw, name, o_ctrl->soc_info.dev);
-	if (rc) {
-		CAM_ERR(CAM_OIS, "Failed to locate %s: %d", name, rc);
-		return rc;
+	if (!fw) {
+		snprintf(name, sizeof(name), "%s%s", o_ctrl->ois_name, suffixes[segment]);
+		rc = request_firmware(&fw, name, o_ctrl->soc_info.dev);
+		if (rc) {
+			CAM_ERR(CAM_OIS, "Failed to locate %s: %d", name, rc);
+			return rc;
+		}
 	}
 
 	if (!fw->size || fw->size > U16_MAX) {
 		rc = -EINVAL;
 		goto release_fw;
 	}
+
+	if (o_ctrl->opcode.fw_mem_store)
+		o_ctrl->fw_cache[segment] = fw;
 
 	/* Xiaomi's firmware format transfers up to 256 bytes per burst. */
 	chunk_size = o_ctrl->opcode.fw_addr_type ? min_t(size_t, fw->size, 256) : fw->size;
@@ -981,7 +1004,8 @@ static int cam_ois_download_segment(struct cam_ois_ctrl_t *o_ctrl,
 	kvfree(setting.reg_setting);
 
 release_fw:
-	release_firmware(fw);
+	if (!o_ctrl->fw_cache[segment])
+		release_firmware(fw);
 	return rc;
 }
 
@@ -989,11 +1013,11 @@ static int cam_ois_fw_download(struct cam_ois_ctrl_t *o_ctrl)
 {
 	int rc;
 
-	rc = cam_ois_download_segment(o_ctrl, ".prog", o_ctrl->opcode.prog);
+	rc = cam_ois_download_segment(o_ctrl, CAM_OIS_FW_PROG, o_ctrl->opcode.prog);
 	if (!rc)
-		rc = cam_ois_download_segment(o_ctrl, ".coeff", o_ctrl->opcode.coeff);
+		rc = cam_ois_download_segment(o_ctrl, CAM_OIS_FW_COEFF, o_ctrl->opcode.coeff);
 	if (!rc && o_ctrl->opcode.fw_addr_type)
-		rc = cam_ois_download_segment(o_ctrl, ".mem", o_ctrl->opcode.memory);
+		rc = cam_ois_download_segment(o_ctrl, CAM_OIS_FW_MEM, o_ctrl->opcode.memory);
 
 	return rc;
 }

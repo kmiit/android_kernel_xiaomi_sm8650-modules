@@ -43,6 +43,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *e_ctrl, void *arg);
  * This API handles the shutdown ioctl/close
  */
 void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl);
+void cam_ois_release_fw_cache(struct cam_ois_ctrl_t *o_ctrl);
 
 struct completion *cam_ois_get_i3c_completion(uint32_t index);
 

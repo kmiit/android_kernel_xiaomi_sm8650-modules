@@ -304,6 +304,7 @@ static void cam_ois_i2c_component_unbind(struct device *dev,
 
 	mutex_lock(&(o_ctrl->ois_mutex));
 	cam_ois_shutdown(o_ctrl);
+	cam_ois_release_fw_cache(o_ctrl);
 	mutex_unlock(&(o_ctrl->ois_mutex));
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
@@ -468,6 +469,7 @@ static void cam_ois_component_unbind(struct device *dev,
 
 	mutex_lock(&(o_ctrl->ois_mutex));
 	cam_ois_shutdown(o_ctrl);
+	cam_ois_release_fw_cache(o_ctrl);
 	mutex_unlock(&(o_ctrl->ois_mutex));
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 

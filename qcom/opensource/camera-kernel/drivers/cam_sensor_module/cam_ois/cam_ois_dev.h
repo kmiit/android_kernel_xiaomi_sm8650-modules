@@ -37,6 +37,13 @@ enum cam_ois_state {
 	CAM_OIS_START,
 };
 
+enum cam_ois_fw_segment {
+	CAM_OIS_FW_PROG,
+	CAM_OIS_FW_COEFF,
+	CAM_OIS_FW_MEM,
+	CAM_OIS_FW_SEGMENT_COUNT,
+};
+
 /**
  * struct cam_ois_i2c_info_t - I2C info
  * @slave_addr      :   slave address
@@ -125,6 +132,7 @@ struct cam_ois_ctrl_t {
 	uint8_t ois_fw_flag;
 	uint8_t is_ois_calib;
 	struct cam_ois_opcode opcode;
+	const struct firmware *fw_cache[CAM_OIS_FW_SEGMENT_COUNT];
 	struct cam_cmd_ois_fw_info fw_info;
 	struct i2c_settings_array i2c_fw_init_data[MAX_OIS_FW_COUNT];
 	struct i2c_settings_array i2c_fw_finalize_data[MAX_OIS_FW_COUNT];

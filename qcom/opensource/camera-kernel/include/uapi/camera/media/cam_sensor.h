@@ -423,7 +423,7 @@ struct cam_sensor_res_info {
  * @customized_ois_flag: OEM firmware download method
  * @is_littleendian_op:  Firmware byte order
  * @fw_addr         :    Firmware version register address
- * @fw_mem_store    :    Firmware has a memory segment
+ * @fw_mem_store    :    Keep downloaded firmware in memory for reuse
  */
 struct cam_ois_opcode {
 	__u32 prog;
