@@ -1178,6 +1178,11 @@ show_info:
 	}
 
 	tcm_dev->max_objects = syna_pal_le2_to_uint(info->max_objects);
+	if (tcm_dev->max_objects > MAX_NUM_OBJECTS) {
+		LOGE("Invalid max_objects %u from fw, clamp to %u\n",
+			tcm_dev->max_objects, MAX_NUM_OBJECTS);
+		tcm_dev->max_objects = MAX_NUM_OBJECTS;
+	}
 	tcm_dev->max_x = syna_pal_le2_to_uint(info->max_x);
 	tcm_dev->max_y = syna_pal_le2_to_uint(info->max_y);
 
