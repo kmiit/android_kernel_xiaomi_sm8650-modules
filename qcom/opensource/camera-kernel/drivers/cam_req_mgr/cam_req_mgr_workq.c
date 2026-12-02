@@ -272,6 +272,7 @@ void cam_req_mgr_workq_destroy(struct cam_req_mgr_core_workq **crm_workq)
 	unsigned long flags = 0;
 	struct workqueue_struct   *job;
 	struct cam_req_mgr_core_workq *workq;
+	void *payload;
 	int i;
 
 	if (crm_workq && *crm_workq) {
@@ -287,8 +288,7 @@ void cam_req_mgr_workq_destroy(struct cam_req_mgr_core_workq **crm_workq)
 			destroy_workqueue(job);
 			WORKQ_ACQUIRE_LOCK(workq, flags);
 		}
-		/* Destroy workq payload data */
-		kfree(workq->task.pool[0].payload);
+		payload = workq->task.pool[0].payload;
 		kfree(workq->task.pool);
 
 		/* Leave lists in stable state after freeing pool */
@@ -297,6 +297,8 @@ void cam_req_mgr_workq_destroy(struct cam_req_mgr_core_workq **crm_workq)
 			INIT_LIST_HEAD(&workq->task.process_head[i]);
 		*crm_workq = NULL;
 		WORKQ_RELEASE_LOCK(workq, flags);
+		/* The payload may have been vmalloc'ed. */
+		kvfree(payload);
 		kfree(workq);
 	}
 }

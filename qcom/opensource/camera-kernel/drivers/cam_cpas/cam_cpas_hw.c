@@ -4588,7 +4588,7 @@ static struct kobj_attribute cam_subparts_info_attribute = __ATTR(subparts_info,
 static void cam_cpas_hw_kobj_release(struct kobject *kobj)
 {
 	CAM_DBG(CAM_CPAS, "Release kobj");
-	kfree(container_of(kobj, struct cam_cpas_kobj_map, base_kobj));
+	kvfree(container_of(kobj, struct cam_cpas_kobj_map, base_kobj));
 }
 
 static struct kobj_type kobj_cam_cpas_hw_type = {
@@ -4617,7 +4617,7 @@ static int cam_cpas_create_sysfs(struct cam_hw_info *cpas_hw)
 	mutex_lock(&cpas_hw->hw_mutex);
 	soc_private = (struct cam_cpas_private_soc *) cpas_hw->soc_info.soc_private;
 
-	kobj_camera = kzalloc(sizeof(*kobj_camera), GFP_KERNEL);
+	kobj_camera = kvzalloc(sizeof(*kobj_camera), GFP_KERNEL);
 	if (!kobj_camera) {
 		CAM_ERR(CAM_CPAS, "failed to allocate memory for kobj_camera");
 		mutex_unlock(&cpas_hw->hw_mutex);
@@ -4660,20 +4660,20 @@ int cam_cpas_hw_probe(struct platform_device *pdev,
 	struct cam_cpas_private_soc *soc_private;
 	struct cam_cpas_internal_ops *internal_ops;
 
-	cpas_hw_intf = kzalloc(sizeof(struct cam_hw_intf), GFP_KERNEL);
+	cpas_hw_intf = kvzalloc(sizeof(struct cam_hw_intf), GFP_KERNEL);
 	if (!cpas_hw_intf)
 		return -ENOMEM;
 
-	cpas_hw = kzalloc(sizeof(struct cam_hw_info), GFP_KERNEL);
+	cpas_hw = kvzalloc(sizeof(struct cam_hw_info), GFP_KERNEL);
 	if (!cpas_hw) {
-		kfree(cpas_hw_intf);
+		kvfree(cpas_hw_intf);
 		return -ENOMEM;
 	}
 
-	cpas_core = kzalloc(sizeof(struct cam_cpas), GFP_KERNEL);
+	cpas_core = kvzalloc(sizeof(struct cam_cpas), GFP_KERNEL);
 	if (!cpas_core) {
-		kfree(cpas_hw);
-		kfree(cpas_hw_intf);
+		kvfree(cpas_hw);
+		kvfree(cpas_hw_intf);
 		return -ENOMEM;
 	}
 
@@ -4840,9 +4840,9 @@ release_workq:
 	destroy_workqueue(cpas_core->work_queue);
 release_mem:
 	mutex_destroy(&cpas_hw->hw_mutex);
-	kfree(cpas_core);
-	kfree(cpas_hw);
-	kfree(cpas_hw_intf);
+	kvfree(cpas_core);
+	kvfree(cpas_hw);
+	kvfree(cpas_hw_intf);
 	CAM_ERR(CAM_CPAS, "failed in hw probe");
 	return rc;
 }
@@ -4875,9 +4875,9 @@ int cam_cpas_hw_remove(struct cam_hw_intf *cpas_hw_intf)
 	flush_workqueue(cpas_core->work_queue);
 	destroy_workqueue(cpas_core->work_queue);
 	mutex_destroy(&cpas_hw->hw_mutex);
-	kfree(cpas_core);
-	kfree(cpas_hw);
-	kfree(cpas_hw_intf);
+	kvfree(cpas_core);
+	kvfree(cpas_hw);
+	kvfree(cpas_hw_intf);
 
 	return 0;
 }

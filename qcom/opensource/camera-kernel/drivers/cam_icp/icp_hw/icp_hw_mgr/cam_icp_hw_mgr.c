@@ -1712,7 +1712,7 @@ static int cam_icp_mgr_device_resume(struct cam_icp_hw_mgr *hw_mgr,
 		ctx_data->ctx_id_string, core_info_mask);
 
 	size = sizeof(struct hfi_cmd_prop) + sizeof(struct hfi_dev_pc);
-	dbg_prop = kzalloc(size, GFP_KERNEL);
+	dbg_prop = kvzalloc(size, GFP_KERNEL);
 	if (!dbg_prop) {
 		CAM_ERR(CAM_ICP, "%s Allocate command prop failed",
 			ctx_data->ctx_id_string);
@@ -1746,7 +1746,7 @@ static int cam_icp_mgr_device_resume(struct cam_icp_hw_mgr *hw_mgr,
 	hfi_write_cmd(hw_mgr->hfi_handle, dbg_prop);
 
 free_dbg_prop:
-	kfree(dbg_prop);
+	kvfree(dbg_prop);
 
 end:
 	return rc;
@@ -4230,7 +4230,7 @@ static int cam_icp_mgr_populate_abort_cmd(struct cam_icp_hw_ctx_data *ctx_data,
 		return -EINVAL;
 	}
 
-	abort_cmd = kzalloc(packet_size, GFP_KERNEL);
+	abort_cmd = kvzalloc(packet_size, GFP_KERNEL);
 	if (!abort_cmd)
 		return -ENOMEM;
 
@@ -4275,13 +4275,13 @@ static int cam_icp_mgr_abort_handle_wq(
 
 	rc = hfi_write_cmd(hw_mgr->hfi_handle, abort_cmd);
 	if (rc) {
-		kfree(abort_cmd);
+		kvfree(abort_cmd);
 		return rc;
 	}
 	CAM_DBG(CAM_ICP, "%s: fw_handle = 0x%x ctx_data = %pK",
 		ctx_data->ctx_id_string, ctx_data->fw_handle, ctx_data);
 
-	kfree(abort_cmd);
+	kvfree(abort_cmd);
 	return rc;
 }
 
@@ -4301,7 +4301,7 @@ static int cam_icp_mgr_abort_handle(struct cam_icp_hw_ctx_data *ctx_data)
 
 	rc = hfi_write_cmd(hw_mgr->hfi_handle, abort_cmd);
 	if (rc) {
-		kfree(abort_cmd);
+		kvfree(abort_cmd);
 		return rc;
 	}
 	CAM_DBG(CAM_ICP, "%s: fw_handle = 0x%x ctx_data = %pK",
@@ -4317,7 +4317,7 @@ static int cam_icp_mgr_abort_handle(struct cam_icp_hw_ctx_data *ctx_data)
 		ctx_data->abort_timed_out = true;
 	}
 
-	kfree(abort_cmd);
+	kvfree(abort_cmd);
 	return rc;
 }
 
@@ -4356,7 +4356,7 @@ static int cam_icp_mgr_destroy_handle(
 		return -EINVAL;
 	}
 
-	destroy_cmd = kzalloc(packet_size, GFP_KERNEL);
+	destroy_cmd = kvzalloc(packet_size, GFP_KERNEL);
 	if (!destroy_cmd) {
 		rc = -ENOMEM;
 		return rc;
@@ -4374,7 +4374,7 @@ static int cam_icp_mgr_destroy_handle(
 
 	rc = hfi_write_cmd(hw_mgr->hfi_handle, destroy_cmd);
 	if (rc) {
-		kfree(destroy_cmd);
+		kvfree(destroy_cmd);
 		return rc;
 	}
 	CAM_DBG(CAM_ICP, "%s: fw_handle = 0x%x ctx_data = %pK",
@@ -4388,7 +4388,7 @@ static int cam_icp_mgr_destroy_handle(
 		rc = -ETIMEDOUT;
 		cam_icp_dump_debug_info(hw_mgr, ctx_data->abort_timed_out);
 	}
-	kfree(destroy_cmd);
+	kvfree(destroy_cmd);
 	return rc;
 }
 
@@ -4442,13 +4442,13 @@ static int cam_icp_mgr_release_ctx(struct cam_icp_hw_mgr *hw_mgr, int ctx_id)
 	hw_mgr->ctx_data[ctx_id].last_flush_req = 0;
 	for (i = 0; i < CAM_FRAME_CMD_MAX; i++)
 		clear_bit(i, hw_mgr->ctx_data[ctx_id].hfi_frame_process.bitmap);
-	kfree(hw_mgr->ctx_data[ctx_id].hfi_frame_process.bitmap);
+	kvfree(hw_mgr->ctx_data[ctx_id].hfi_frame_process.bitmap);
 	hw_mgr->ctx_data[ctx_id].hfi_frame_process.bitmap = NULL;
 	cam_icp_hw_mgr_clk_info_update(&hw_mgr->ctx_data[ctx_id]);
 	hw_mgr->ctx_data[ctx_id].clk_info.curr_fc = 0;
 	hw_mgr->ctx_data[ctx_id].clk_info.base_clk = 0;
 	hw_mgr->ctxt_cnt--;
-	kfree(hw_mgr->ctx_data[ctx_id].icp_dev_acquire_info);
+	kvfree(hw_mgr->ctx_data[ctx_id].icp_dev_acquire_info);
 	hw_mgr->ctx_data[ctx_id].icp_dev_acquire_info = NULL;
 	hw_mgr->ctx_data[ctx_id].state = CAM_ICP_CTX_STATE_FREE;
 	cam_icp_ctx_timer_stop(&hw_mgr->ctx_data[ctx_id]);
@@ -4821,7 +4821,7 @@ static int cam_icp_mgr_send_memory_region_info(
 		(sizeof(struct hfi_cmd_config_mem_regions)) +
 		(sizeof(struct hfi_cmd_mem_region_info) * (num_regions - 1));
 
-	set_prop = kzalloc(payload_size, GFP_KERNEL);
+	set_prop = kvzalloc(payload_size, GFP_KERNEL);
 	if (!set_prop)
 		return -ENOMEM;
 
@@ -4893,7 +4893,7 @@ static int cam_icp_mgr_send_memory_region_info(
 		payload_size, region_info->num_valid_regions);
 
 	hfi_write_cmd(hw_mgr->hfi_handle, set_prop);
-	kfree(set_prop);
+	kvfree(set_prop);
 
 	return 0;
 }
@@ -5683,7 +5683,7 @@ static int cam_icp_process_stream_settings(
 		((cmd_mem_regions->num_regions - 1) *
 		sizeof(struct mem_map_region_data));
 
-	map_cmd = kzalloc(map_cmd_size, GFP_KERNEL);
+	map_cmd = kvzalloc(map_cmd_size, GFP_KERNEL);
 	if (!map_cmd)
 		return -ENOMEM;
 
@@ -5696,7 +5696,7 @@ static int cam_icp_process_stream_settings(
 				"%s: Failed to get cmd region iova for handle %u",
 				ctx_data->ctx_id_string,
 				cmd_mem_regions->map_info_array[i].mem_handle);
-			kfree(map_cmd);
+			kvfree(map_cmd);
 			return -EINVAL;
 		}
 
@@ -5707,7 +5707,7 @@ static int cam_icp_process_stream_settings(
 				cmd_mem_regions->map_info_array[i].mem_handle,
 				(uint32_t)iova, (uint32_t)len,
 				cmd_mem_regions->map_info_array[i].offset);
-			kfree(map_cmd);
+			kvfree(map_cmd);
 			return -EINVAL;
 		}
 
@@ -5732,9 +5732,9 @@ static int cam_icp_process_stream_settings(
 		sizeof(struct mem_map_region_data))) -
 		sizeof(((struct hfi_cmd_dev_async *)0)->payload.direct);
 
-	async_direct = kzalloc(packet_size, GFP_KERNEL);
+	async_direct = kvzalloc(packet_size, GFP_KERNEL);
 	if (!async_direct) {
-		kfree(map_cmd);
+		kvfree(map_cmd);
 		return -ENOMEM;
 	}
 
@@ -5773,8 +5773,8 @@ static int cam_icp_process_stream_settings(
 	}
 
 end:
-	kfree(map_cmd);
-	kfree(async_direct);
+	kvfree(map_cmd);
+	kvfree(async_direct);
 	return rc;
 }
 
@@ -7141,7 +7141,7 @@ static int cam_icp_get_acquire_info(struct cam_icp_hw_mgr *hw_mgr,
 	acquire_size = sizeof(struct cam_icp_acquire_dev_info) +
 		((icp_dev_acquire_info.num_out_res - 1) *
 		sizeof(struct cam_icp_res_info));
-	ctx_data->icp_dev_acquire_info = kzalloc(acquire_size, GFP_KERNEL);
+	ctx_data->icp_dev_acquire_info = kvzalloc(acquire_size, GFP_KERNEL);
 	if (!ctx_data->icp_dev_acquire_info)
 		return -ENOMEM;
 
@@ -7149,7 +7149,7 @@ static int cam_icp_get_acquire_info(struct cam_icp_hw_mgr *hw_mgr,
 		(void __user *)args->acquire_info, acquire_size)) {
 		CAM_ERR(CAM_ICP, "%s: Failed in acquire: size = %d",
 			ctx_data->ctx_id_string, acquire_size);
-		kfree(ctx_data->icp_dev_acquire_info);
+		kvfree(ctx_data->icp_dev_acquire_info);
 		ctx_data->icp_dev_acquire_info = NULL;
 		return -EFAULT;
 	}
@@ -7377,7 +7377,7 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 
 	bitmap_size = BITS_TO_LONGS(CAM_FRAME_CMD_MAX) * sizeof(long);
 	ctx_data->hfi_frame_process.bitmap =
-			kzalloc(bitmap_size, GFP_KERNEL);
+			kvzalloc(bitmap_size, GFP_KERNEL);
 	if (!ctx_data->hfi_frame_process.bitmap) {
 		CAM_ERR_RATE_LIMIT(CAM_ICP,
 			"%s: failed to allocate hfi frame bitmap", ctx_data->ctx_id_string);
@@ -7456,7 +7456,7 @@ static int cam_icp_mgr_acquire_hw(void *hw_mgr_priv, void *acquire_hw_args)
 	return 0;
 
 copy_to_user_failed:
-	kfree(ctx_data->hfi_frame_process.bitmap);
+	kvfree(ctx_data->hfi_frame_process.bitmap);
 	ctx_data->hfi_frame_process.bitmap = NULL;
 ioconfig_failed:
 	cam_icp_process_stream_settings(ctx_data,
@@ -7471,7 +7471,7 @@ ubwc_cfg_failed:
 	if (!hw_mgr->ctxt_cnt)
 		cam_icp_mgr_icp_power_collapse(hw_mgr);
 get_io_buf_failed:
-	kfree(hw_mgr->ctx_data[ctx_id].icp_dev_acquire_info);
+	kvfree(hw_mgr->ctx_data[ctx_id].icp_dev_acquire_info);
 	hw_mgr->ctx_data[ctx_id].icp_dev_acquire_info = NULL;
 	hw_mgr->ctx_data[ctx_id].device_info = NULL;
 acquire_info_failed:
@@ -7646,9 +7646,9 @@ static void cam_icp_mgr_free_hw_devs(struct cam_icp_hw_mgr *hw_mgr)
 	int i;
 
 	for (i = 0; i < hw_mgr->num_dev_info; i++)
-		kfree(hw_mgr->dev_info[i].dev_intf);
+		kvfree(hw_mgr->dev_info[i].dev_intf);
 
-	kfree(hw_mgr->dev_info);
+	kvfree(hw_mgr->dev_info);
 	hw_mgr->dev_info = NULL;
 	hw_mgr->icp_dev_intf = NULL;
 }
@@ -7704,8 +7704,7 @@ static int cam_icp_mgr_alloc_devs(struct device_node *np, struct cam_icp_hw_mgr 
 		CAM_ERR(CAM_ICP, "[%s] Invalid hw dev type: %u",
 			hw_mgr->hw_mgr_name, icp_hw_type);
 		rc = -EINVAL;
-		kfree(devices);
-		kfree(alloc_devices);
+		kvfree(alloc_devices);
 		return rc;
 	}
 
@@ -7713,8 +7712,8 @@ static int cam_icp_mgr_alloc_devs(struct device_node *np, struct cam_icp_hw_mgr 
 		CAM_ERR(CAM_ICP,
 			"Invalid number of ICP device: %u allocated exceeds ICP device supported per hw mgr: %u",
 			hw_dev_cnt[icp_hw_type], CAM_ICP_MAX_ICP_PROC_PER_DEV);
-		rc = -EINVAL;
-		goto free_devs;
+		kvfree(alloc_devices);
+		return -EINVAL;
 	}
 
 	devices[icp_hw_type] = alloc_devices;
@@ -7729,10 +7728,11 @@ static int cam_icp_mgr_alloc_devs(struct device_node *np, struct cam_icp_hw_mgr 
 
 	rc = of_property_read_u32(np, "num-ipe", &num);
 	if (!rc) {
-		alloc_devices = kcalloc(num, sizeof(*alloc_devices), GFP_KERNEL);
+		alloc_devices = kvcalloc(num, sizeof(*alloc_devices), GFP_KERNEL);
 		if (!alloc_devices) {
 			CAM_ERR(CAM_ICP, "[%s] ipe device allocation failed",
 				hw_mgr->hw_mgr_name);
+			rc = -ENOMEM;
 			goto free_devs;
 		}
 
@@ -7750,10 +7750,11 @@ static int cam_icp_mgr_alloc_devs(struct device_node *np, struct cam_icp_hw_mgr 
 
 	rc = of_property_read_u32(np, "num-bps", &num);
 	if (!rc) {
-		alloc_devices = kcalloc(num, sizeof(*alloc_devices), GFP_KERNEL);
+		alloc_devices = kvcalloc(num, sizeof(*alloc_devices), GFP_KERNEL);
 		if (!alloc_devices) {
 			CAM_ERR(CAM_ICP, "[%s] bps device allocation failed",
 				hw_mgr->hw_mgr_name);
+			rc = -ENOMEM;
 			goto free_devs;
 		}
 
@@ -7771,10 +7772,11 @@ static int cam_icp_mgr_alloc_devs(struct device_node *np, struct cam_icp_hw_mgr 
 
 	rc = of_property_read_u32(np, "num-ofe", &num);
 	if (!rc) {
-		alloc_devices = kcalloc(num, sizeof(*alloc_devices), GFP_KERNEL);
+		alloc_devices = kvcalloc(num, sizeof(*alloc_devices), GFP_KERNEL);
 		if (!alloc_devices) {
 			CAM_ERR(CAM_ICP, "[%s] OFE device allocation failed",
 				hw_mgr->hw_mgr_name);
+			rc = -ENOMEM;
 			goto free_devs;
 		}
 
@@ -7799,9 +7801,8 @@ static int cam_icp_mgr_alloc_devs(struct device_node *np, struct cam_icp_hw_mgr 
 	return 0;
 
 free_devs:
-	kfree(alloc_devices);
 	for (i = 0; i < CAM_ICP_HW_MAX; i++)
-		kfree(devices[i]);
+		kvfree(devices[i]);
 
 	return rc;
 }
@@ -7841,7 +7842,7 @@ static int cam_icp_mgr_set_up_dev_info(struct cam_icp_hw_mgr *hw_mgr,
 			hw_mgr->num_dev_info++;
 	}
 
-	hw_mgr->dev_info = kcalloc(hw_mgr->num_dev_info, sizeof(struct cam_icp_hw_device_info),
+	hw_mgr->dev_info = kvcalloc(hw_mgr->num_dev_info, sizeof(struct cam_icp_hw_device_info),
 		GFP_KERNEL);
 	if (!hw_mgr->dev_info)
 		return -ENOMEM;
@@ -7953,7 +7954,7 @@ static int cam_icp_mgr_init_devs(struct device_node *np, struct cam_icp_hw_mgr *
 
 free_devices:
 	for (i = 0; i < CAM_ICP_HW_MAX; i++)
-		kfree(devices[i]);
+		kvfree(devices[i]);
 
 	return rc;
 }
@@ -8008,23 +8009,24 @@ static int cam_icp_mgr_create_wq(struct cam_icp_hw_mgr *hw_mgr)
 		goto timer_work_failed;
 	}
 
-	hw_mgr->cmd_work_data =
-		kzalloc(sizeof(struct hfi_cmd_work_data) * ICP_WORKQ_NUM_TASK, GFP_KERNEL);
+	rc = -ENOMEM;
+	hw_mgr->cmd_work_data = kvcalloc(ICP_WORKQ_NUM_TASK,
+		sizeof(*hw_mgr->cmd_work_data), GFP_KERNEL);
 	if (!hw_mgr->cmd_work_data) {
 		CAM_ERR(CAM_ICP, "[%s] Mem reservation fail for cmd_work_data",
 			hw_mgr->hw_mgr_name);
 		goto cmd_work_data_failed;
 	}
-	hw_mgr->msg_work_data =
-		kzalloc(sizeof(struct hfi_msg_work_data) * ICP_WORKQ_NUM_TASK, GFP_KERNEL);
+	hw_mgr->msg_work_data = kvcalloc(ICP_WORKQ_NUM_TASK,
+		sizeof(*hw_mgr->msg_work_data), GFP_KERNEL);
 	if (!hw_mgr->msg_work_data) {
 		CAM_ERR(CAM_ICP, "[%s] Mem reservation fail for msg_work_data",
 			hw_mgr->hw_mgr_name);
 		goto msg_work_data_failed;
 	}
 
-	hw_mgr->timer_work_data =
-		kzalloc(sizeof(struct hfi_msg_work_data) * ICP_WORKQ_NUM_TASK, GFP_KERNEL);
+	hw_mgr->timer_work_data = kvcalloc(ICP_WORKQ_NUM_TASK,
+		sizeof(*hw_mgr->timer_work_data), GFP_KERNEL);
 	if (!hw_mgr->timer_work_data) {
 		CAM_ERR(CAM_ICP, "[%s] Mem reservation fail for timer_work_data",
 			hw_mgr->hw_mgr_name);
@@ -8045,9 +8047,9 @@ static int cam_icp_mgr_create_wq(struct cam_icp_hw_mgr *hw_mgr)
 	return 0;
 
 timer_work_data_failed:
-	kfree(hw_mgr->msg_work_data);
+	kvfree(hw_mgr->msg_work_data);
 msg_work_data_failed:
-	kfree(hw_mgr->cmd_work_data);
+	kvfree(hw_mgr->cmd_work_data);
 cmd_work_data_failed:
 	cam_req_mgr_workq_destroy(&hw_mgr->timer_work);
 timer_work_failed:
@@ -8225,7 +8227,7 @@ int cam_icp_hw_mgr_init(struct device_node *of_node, uint64_t *hw_mgr_hdl,
 
 	memset(hw_mgr_intf, 0, sizeof(struct cam_hw_mgr_intf));
 
-	hw_mgr = kzalloc(sizeof(struct cam_icp_hw_mgr), GFP_KERNEL);
+	hw_mgr = kvzalloc(sizeof(struct cam_icp_hw_mgr), GFP_KERNEL);
 	if (!hw_mgr)
 		return -ENOMEM;
 
@@ -8374,7 +8376,7 @@ destroy_mutex:
 			kfree(hw_mgr->ctx_data[i].hfi_frame_process.hangdump_mem_regions);
 	}
 free_hw_mgr:
-	kfree(hw_mgr);
+	kvfree(hw_mgr);
 
 	return rc;
 }
@@ -8404,6 +8406,6 @@ void cam_icp_hw_mgr_deinit(int device_idx)
 			kfree(hw_mgr->ctx_data[i].hfi_frame_process.hangdump_mem_regions);
 	}
 
-	kfree(hw_mgr);
+	kvfree(hw_mgr);
 	g_icp_hw_mgr[device_idx] = NULL;
 }
