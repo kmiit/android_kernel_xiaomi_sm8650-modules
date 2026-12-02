@@ -496,12 +496,10 @@ int cam_ois_apply_request(struct cam_req_mgr_apply_request *apply)
 {
 	struct cam_ois_ctrl_t *o_ctrl;
 	struct i2c_settings_array *settings;
-	int rc = 0;
+	int i, rc = 0;
 
 	if (!apply)
 		return -EINVAL;
-	if (apply->trigger_point != CAM_TRIGGER_POINT_EOF)
-		return 0;
 
 	o_ctrl = cam_get_device_priv(apply->dev_hdl);
 	if (!o_ctrl)
@@ -509,10 +507,18 @@ int cam_ois_apply_request(struct cam_req_mgr_apply_request *apply)
 
 	mutex_lock(&o_ctrl->ois_mutex);
 	settings = &o_ctrl->pwm_settings[apply->request_id % MAX_PER_FRAME_ARRAY];
-	if (settings->is_settings_valid && settings->request_id == apply->request_id) {
+	if (apply->trigger_point == CAM_TRIGGER_POINT_EOF &&
+	    settings->is_settings_valid && settings->request_id == apply->request_id) {
 		flush_work(&o_ctrl->parklens.work);
 		rc = cam_ois_apply_settings(o_ctrl, settings);
 		if (!rc)
+			delete_request(settings);
+	}
+	/* Keep the current request available for CRM retries until the pipeline advances. */
+	for (i = 0; i < MAX_PER_FRAME_ARRAY; i++) {
+		settings = &o_ctrl->pwm_settings[i];
+		if (settings->is_settings_valid && settings->request_id < apply->request_id &&
+		    apply->request_id - settings->request_id >= MAX_SYSTEM_PIPELINE_DELAY)
 			delete_request(settings);
 	}
 	mutex_unlock(&o_ctrl->ois_mutex);
