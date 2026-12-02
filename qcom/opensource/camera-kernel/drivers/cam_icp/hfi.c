@@ -390,7 +390,7 @@ int hfi_read_message(int client_handle, uint32_t *pmsg, uint8_t q_id,
 		CAM_ERR(CAM_HFI,
 			"[%s] hdl: %d Size of buffer: %u is smaller than size to read from queue: %u",
 			hfi->client_name, client_handle, buf_words_size, size_in_words);
-		rc = -EIO;
+		rc = -ENOMEM;
 		goto err;
 	}
 

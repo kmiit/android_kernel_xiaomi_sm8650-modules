@@ -3141,7 +3141,7 @@ static int cam_icp_process_msg_pkt_type(
 static int32_t cam_icp_mgr_process_msg(void *priv, void *data)
 {
 	uint32_t read_len, msg_processed_len;
-	uint32_t *msg_ptr = NULL;
+	uint32_t *msg_ptr, *large_buf = NULL;
 	struct hfi_msg_work_data *task_data;
 	struct cam_icp_hw_mgr *hw_mgr;
 	int rc = 0;
@@ -3154,34 +3154,46 @@ static int32_t cam_icp_mgr_process_msg(void *priv, void *data)
 	task_data = data;
 	hw_mgr = priv;
 
-	rc = hfi_read_message(hw_mgr->hfi_handle, hw_mgr->msg_buf, Q_MSG,
-		ICP_MSG_BUF_SIZE_IN_WORDS, &read_len);
+	msg_ptr = hw_mgr->msg_buf;
+	rc = hfi_read_message(hw_mgr->hfi_handle, msg_ptr, Q_MSG,
+		ARRAY_SIZE(hw_mgr->msg_buf), &read_len);
+	if (rc == -ENOMEM) {
+		/* The first read leaves the firmware queue intact. */
+		large_buf = kvmalloc(ICP_MSG_Q_SIZE_IN_BYTES, GFP_KERNEL);
+		if (!large_buf)
+			goto process_debug;
+
+		msg_ptr = large_buf;
+		rc = hfi_read_message(hw_mgr->hfi_handle, msg_ptr, Q_MSG,
+			ICP_MSG_Q_SIZE_IN_BYTES / sizeof(*msg_ptr), &read_len);
+	}
 	if (rc) {
 		CAM_DBG(CAM_ICP, "Unable to read msg q rc %d", rc);
-	} else {
-		read_len = read_len << BYTE_WORD_SHIFT;
-		msg_ptr = (uint32_t *)hw_mgr->msg_buf;
-		while (true) {
-			cam_icp_process_msg_pkt_type(hw_mgr, msg_ptr,
-				&msg_processed_len);
-
-			if (!msg_processed_len) {
-				CAM_ERR(CAM_ICP, "Failed to read");
-				rc = -EINVAL;
-				break;
-			}
-
-			read_len -= msg_processed_len;
-			if (read_len > 0) {
-				msg_ptr += (msg_processed_len >>
-				BYTE_WORD_SHIFT);
-				msg_processed_len = 0;
-			} else {
-				break;
-			}
-		}
+		goto process_debug;
 	}
 
+	read_len <<= BYTE_WORD_SHIFT;
+	while (read_len) {
+		if (read_len < 2 * sizeof(*msg_ptr) ||
+		    msg_ptr[ICP_PACKET_SIZE] < 2 * sizeof(*msg_ptr) ||
+		    msg_ptr[ICP_PACKET_SIZE] > read_len)
+			goto invalid_message;
+
+		cam_icp_process_msg_pkt_type(hw_mgr, msg_ptr, &msg_processed_len);
+		if (!msg_processed_len || msg_processed_len > read_len ||
+		    !IS_ALIGNED(msg_processed_len, sizeof(*msg_ptr)))
+			goto invalid_message;
+
+		read_len -= msg_processed_len;
+		msg_ptr += msg_processed_len >> BYTE_WORD_SHIFT;
+	}
+	goto process_debug;
+
+invalid_message:
+	CAM_ERR(CAM_ICP, "Invalid message size in HFI queue, remaining bytes: %u", read_len);
+	rc = -EINVAL;
+process_debug:
+	kvfree(large_buf);
 	cam_icp_mgr_process_dbg_buf(hw_mgr);
 
 	if (task_data->recover) {
