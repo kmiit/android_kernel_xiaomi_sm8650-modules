@@ -39,6 +39,9 @@ struct cam_req_mgr_device {
 #define CAM_REQ_MGR_GET_PAYLOAD_PTR(ev, type)        \
 	(type *)((char *)ev.u.data)
 
+void cam_req_mgr_notify_hw_issue(int32_t session_hdl, int32_t device_hdl,
+	int32_t link_hdl, uint32_t id, uint32_t error_type, uint32_t error_code);
+
 int cam_req_mgr_notify_message(struct cam_req_mgr_message *msg,
 	uint32_t id,
 	uint32_t type);

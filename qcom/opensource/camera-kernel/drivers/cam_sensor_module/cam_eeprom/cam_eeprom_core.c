@@ -8,6 +8,7 @@
 #include <linux/crc32.h>
 #include <media/cam_sensor.h>
 
+#include "cam_req_mgr_dev.h"
 #include "cam_eeprom_core.h"
 #include "cam_eeprom_soc.h"
 #include "cam_debug_util.h"
@@ -182,6 +183,10 @@ static int cam_eeprom_power_up(struct cam_eeprom_ctrl_t *e_ctrl,
 	rc = cam_sensor_core_power_up(power_info, soc_info, i3c_probe_completion);
 	if (rc) {
 		CAM_ERR(CAM_EEPROM, "failed in eeprom power up rc %d", rc);
+		cam_req_mgr_notify_hw_issue(e_ctrl->bridge_intf.session_hdl,
+			e_ctrl->bridge_intf.device_hdl, e_ctrl->bridge_intf.link_hdl,
+			V4L_EVENT_HW_ISSUE_POWER_ERROR, HW_ISSUE_ERROR_TYPE_EEPROM_POWER,
+			power_info->fail_type);
 		return rc;
 	}
 

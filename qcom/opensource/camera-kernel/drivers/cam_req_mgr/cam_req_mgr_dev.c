@@ -262,6 +262,14 @@ static void cam_v4l2_event_queue_notify_error(const struct v4l2_event *old,
 	ev_header = CAM_REQ_MGR_GET_PAYLOAD_PTR((*old),
 		struct cam_req_mgr_message);
 
+	if (old->type == V4L_EVENT_HW_ISSUE_EVENT) {
+		CAM_ERR_RATE_LIMIT(CAM_CRM,
+			"Dropped hardware issue event id %u type %u code %u",
+			old->id, ev_header->u.err_msg.error_type,
+			ev_header->u.err_msg.error_code);
+		return;
+	}
+
 	switch (old->id) {
 	case V4L_EVENT_CAM_REQ_MGR_SOF:
 	case V4L_EVENT_CAM_REQ_MGR_SOF_BOOT_TS:
@@ -321,9 +329,14 @@ static struct v4l2_subscribed_event_ops g_cam_v4l2_ops = {
 static int cam_subscribe_event(struct v4l2_fh *fh,
 	const struct v4l2_event_subscription *sub)
 {
-	g_dev.v4l2_sub_ids |= 1 << sub->id;
-	return v4l2_event_subscribe(fh, sub, CAM_REQ_MGR_EVENT_MAX,
-		&g_cam_v4l2_ops);
+	int rc;
+
+	rc = v4l2_event_subscribe(fh, sub, CAM_REQ_MGR_EVENT_MAX, &g_cam_v4l2_ops);
+	if (!rc && sub->type == V4L_EVENT_CAM_REQ_MGR_EVENT &&
+		sub->id < BITS_PER_TYPE(g_dev.v4l2_sub_ids))
+		g_dev.v4l2_sub_ids |= BIT(sub->id);
+
+	return rc;
 }
 
 uint32_t cam_req_mgr_get_id_subscribed(void)
@@ -335,7 +348,9 @@ EXPORT_SYMBOL(cam_req_mgr_get_id_subscribed);
 static int cam_unsubscribe_event(struct v4l2_fh *fh,
 	const struct v4l2_event_subscription *sub)
 {
-	g_dev.v4l2_sub_ids &= ~(1 << sub->id);
+	if (sub->type == V4L_EVENT_CAM_REQ_MGR_EVENT &&
+		sub->id < BITS_PER_TYPE(g_dev.v4l2_sub_ids))
+		g_dev.v4l2_sub_ids &= ~BIT(sub->id);
 	return v4l2_event_unsubscribe(fh, sub);
 }
 
@@ -848,6 +863,23 @@ int cam_req_mgr_notify_message(struct cam_req_mgr_message *msg,
 	return 0;
 }
 EXPORT_SYMBOL(cam_req_mgr_notify_message);
+
+void cam_req_mgr_notify_hw_issue(int32_t session_hdl, int32_t device_hdl,
+	int32_t link_hdl, uint32_t id, uint32_t error_type, uint32_t error_code)
+{
+	struct cam_req_mgr_message message = {
+		.session_hdl = session_hdl,
+		.u.err_msg = {
+			.device_hdl = device_hdl,
+			.link_hdl = link_hdl,
+			.error_type = error_type,
+			.error_code = error_code,
+		},
+	};
+
+	if (g_dev.video)
+		cam_req_mgr_notify_message(&message, id, V4L_EVENT_HW_ISSUE_EVENT);
+}
 
 void cam_video_device_cleanup(void)
 {

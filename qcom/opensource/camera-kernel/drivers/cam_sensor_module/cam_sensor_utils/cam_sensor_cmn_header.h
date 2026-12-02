@@ -271,6 +271,7 @@ struct cam_sensor_power_ctrl_t {
 	struct msm_camera_gpio_num_info *gpio_num_info;
 	struct msm_pinctrl_info pinctrl_info;
 	uint8_t cam_pinctrl_status;
+	enum msm_camera_power_seq_type fail_type;
 };
 
 struct cam_camera_slave_info {

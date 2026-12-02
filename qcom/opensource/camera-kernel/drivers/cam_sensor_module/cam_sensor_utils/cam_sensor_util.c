@@ -7,6 +7,7 @@
 #include <linux/overflow.h>
 #include <linux/kernel.h>
 #include <clocksource/arm_arch_timer.h>
+#include <media/cam_req_mgr.h>
 #include "cam_sensor_util.h"
 #include "cam_packet_util.h"
 #include "cam_mem_mgr.h"
@@ -1068,6 +1069,20 @@ int32_t cam_sensor_i2c_read_data(struct i2c_settings_array *i2c_settings,
 	}
 
 	return 0;
+}
+
+uint32_t cam_sensor_cci_error_code(enum cam_sensor_i2c_cmd_type op)
+{
+	switch (op) {
+	case CAM_SENSOR_I2C_WRITE_RANDOM:
+	case CAM_SENSOR_I2C_WRITE_SEQ:
+	case CAM_SENSOR_I2C_WRITE_BURST:
+		return HW_ISSUE_HW_CCI_WRITE_ERROR;
+	case CAM_SENSOR_I2C_POLL:
+		return HW_ISSUE_HW_CCI_POLL_ERROR;
+	default:
+		return HW_ISSUE_HW_CCI_READ_ERROR;
+	}
 }
 
 int cam_sensor_i2c_read_write_ois_data(struct i2c_settings_array *i2c_settings,
@@ -2136,6 +2151,7 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 		return -EINVAL;
 	}
 
+	ctrl->fail_type = SENSOR_SEQ_TYPE_MAX;
 	gpio_num_info = ctrl->gpio_num_info;
 	num_vreg = soc_info->num_rgltr;
 
@@ -2178,6 +2194,7 @@ int cam_sensor_core_power_up(struct cam_sensor_power_ctrl_t *ctrl,
 			return -EINVAL;
 		}
 
+		ctrl->fail_type = power_setting->seq_type;
 		CAM_DBG(CAM_SENSOR_UTIL, "seq_type %d", power_setting->seq_type);
 
 		switch (power_setting->seq_type) {

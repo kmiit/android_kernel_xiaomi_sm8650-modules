@@ -19,6 +19,16 @@
 
 extern struct completion *cam_sensor_get_i3c_completion(uint32_t index);
 
+static void cam_sensor_notify_cci_failure(struct cam_sensor_ctrl_t *s_ctrl,
+	enum cam_sensor_i2c_cmd_type op)
+{
+	if (s_ctrl->io_master_info.master_type == CCI_MASTER)
+		cam_req_mgr_notify_hw_issue(s_ctrl->bridge_intf.session_hdl,
+			s_ctrl->bridge_intf.device_hdl, s_ctrl->bridge_intf.link_hdl,
+			V4L_EVENT_HW_ISSUE_CCI_ERROR, HW_ISSUE_ERROR_TYPE_SENSOR_CCI,
+			cam_sensor_cci_error_code(op));
+}
+
 static int cam_sensor_notify_v4l2_error_event(
 	struct cam_sensor_ctrl_t *s_ctrl,
 	uint32_t error_type, uint32_t error_code)
@@ -1740,6 +1750,10 @@ int cam_sensor_power_up(struct cam_sensor_ctrl_t *s_ctrl)
 	rc = cam_sensor_core_power_up(power_info, soc_info, i3c_probe_completion);
 	if (rc < 0) {
 		CAM_ERR(CAM_SENSOR, "core power up failed:%d", rc);
+		cam_req_mgr_notify_hw_issue(s_ctrl->bridge_intf.session_hdl,
+			s_ctrl->bridge_intf.device_hdl, s_ctrl->bridge_intf.link_hdl,
+			V4L_EVENT_HW_ISSUE_POWER_ERROR, HW_ISSUE_ERROR_TYPE_SENSOR_POWER,
+			power_info->fail_type);
 		return rc;
 	}
 
@@ -1868,6 +1882,7 @@ int cam_sensor_apply_settings(struct cam_sensor_ctrl_t *s_ctrl,
 						&(s_ctrl->io_master_info),
 						i2c_list);
 				if (rc < 0) {
+					cam_sensor_notify_cci_failure(s_ctrl, i2c_list->op_code);
 					CAM_ERR(CAM_SENSOR,
 						"Failed to apply settings: %d",
 						rc);
@@ -1901,6 +1916,7 @@ int cam_sensor_apply_settings(struct cam_sensor_ctrl_t *s_ctrl,
 						&(s_ctrl->io_master_info),
 						i2c_list);
 				if (rc < 0) {
+					cam_sensor_notify_cci_failure(s_ctrl, i2c_list->op_code);
 					CAM_ERR(CAM_SENSOR,
 						"Failed to apply settings: %d",
 						rc);

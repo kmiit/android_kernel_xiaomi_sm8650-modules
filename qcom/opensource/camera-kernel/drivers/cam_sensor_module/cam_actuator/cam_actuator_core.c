@@ -8,6 +8,7 @@
 #include <cam_sensor_cmn_header.h>
 #include "cam_actuator_core.h"
 #include "cam_sensor_util.h"
+#include "cam_req_mgr_dev.h"
 #include "cam_trace.h"
 #include "cam_common_util.h"
 #include "cam_packet_util.h"
@@ -106,6 +107,10 @@ static int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 	if (rc) {
 		CAM_ERR(CAM_ACTUATOR,
 			"failed in actuator power up rc %d", rc);
+		cam_req_mgr_notify_hw_issue(a_ctrl->bridge_intf.session_hdl,
+			a_ctrl->bridge_intf.device_hdl, a_ctrl->bridge_intf.link_hdl,
+			V4L_EVENT_HW_ISSUE_POWER_ERROR, HW_ISSUE_ERROR_TYPE_ACTUATOR_POWER,
+			power_info->fail_type);
 		return rc;
 	}
 
@@ -270,6 +275,14 @@ int32_t cam_actuator_apply_settings(struct cam_actuator_ctrl_t *a_ctrl,
 			&(a_ctrl->io_master_info),
 			i2c_list);
 		if (rc < 0) {
+			if (a_ctrl->io_master_info.master_type == CCI_MASTER)
+				cam_req_mgr_notify_hw_issue(
+					a_ctrl->bridge_intf.session_hdl,
+					a_ctrl->bridge_intf.device_hdl,
+					a_ctrl->bridge_intf.link_hdl,
+					V4L_EVENT_HW_ISSUE_CCI_ERROR,
+					HW_ISSUE_ERROR_TYPE_ACTUATOR_CCI,
+					cam_sensor_cci_error_code(i2c_list->op_code));
 			CAM_ERR(CAM_ACTUATOR,
 				"Failed to apply settings: %d",
 				rc);

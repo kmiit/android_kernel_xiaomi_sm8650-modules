@@ -66,6 +66,21 @@
 #define V4L_EVENT_CAM_REQ_MGR_SOF_UNIFIED_TS                            5
 #define V4L_EVENT_CAM_REQ_MGR_PF_ERROR                                  6
 
+/* Xiaomi hardware issue event type and IDs. */
+#define V4L_EVENT_HW_ISSUE_EVENT        (V4L2_EVENT_PRIVATE_START + 1)
+#define V4L_EVENT_HW_ISSUE_CCI_ERROR    0
+#define V4L_EVENT_HW_ISSUE_POWER_ERROR  1
+
+#define HW_ISSUE_ERROR_TYPE_SENSOR_POWER    0
+#define HW_ISSUE_ERROR_TYPE_SENSOR_CCI      1
+#define HW_ISSUE_ERROR_TYPE_ACTUATOR_POWER  3
+#define HW_ISSUE_ERROR_TYPE_ACTUATOR_CCI    4
+#define HW_ISSUE_ERROR_TYPE_EEPROM_POWER    5
+
+#define HW_ISSUE_HW_CCI_READ_ERROR     0
+#define HW_ISSUE_HW_CCI_WRITE_ERROR    1
+#define HW_ISSUE_HW_CCI_POLL_ERROR     2
+
 /* SOF Event status */
 #define CAM_REQ_MGR_SOF_EVENT_SUCCESS           0
 #define CAM_REQ_MGR_SOF_EVENT_ERROR             1
