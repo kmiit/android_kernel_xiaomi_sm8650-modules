@@ -200,56 +200,11 @@ static int cam_ois_power_up(struct cam_ois_ctrl_t *o_ctrl)
 		goto cci_failure;
 	}
 
+	o_ctrl->parklens.powered = true;
 	return rc;
 cci_failure:
 	if (cam_sensor_util_power_down(power_info, soc_info))
 		CAM_ERR(CAM_OIS, "Power Down failed");
-
-	return rc;
-}
-
-/**
- * cam_ois_power_down - power down OIS device
- * @o_ctrl:     ctrl structure
- *
- * Returns success or failure
- */
-static int cam_ois_power_down(struct cam_ois_ctrl_t *o_ctrl)
-{
-	int32_t                         rc = 0;
-	struct cam_sensor_power_ctrl_t  *power_info;
-	struct mutex *power_lock;
-	struct cam_hw_soc_info          *soc_info =
-		&o_ctrl->soc_info;
-	struct cam_ois_soc_private *soc_private;
-
-	if (!o_ctrl) {
-		CAM_ERR(CAM_OIS, "failed: o_ctrl %pK", o_ctrl);
-		return -EINVAL;
-	}
-
-	soc_private =
-		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
-	power_info = &soc_private->power_info;
-	soc_info = &o_ctrl->soc_info;
-
-	if (!power_info) {
-		CAM_ERR(CAM_OIS, "failed: power_info %pK", power_info);
-		return -EINVAL;
-	}
-
-	power_lock = camera_io_lock_cci_power(&o_ctrl->io_master_info);
-	rc = cam_sensor_util_power_down(power_info, soc_info);
-	if (!rc)
-		camera_io_release(&o_ctrl->io_master_info);
-	if (power_lock)
-		mutex_unlock(power_lock);
-	if (rc) {
-		CAM_ERR(CAM_OIS, "power down the core is failed:%d", rc);
-		return rc;
-	}
-
-	o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
 
 	return rc;
 }
@@ -508,8 +463,8 @@ int cam_ois_apply_request(struct cam_req_mgr_apply_request *apply)
 	mutex_lock(&o_ctrl->ois_mutex);
 	settings = &o_ctrl->pwm_settings[apply->request_id % MAX_PER_FRAME_ARRAY];
 	if (apply->trigger_point == CAM_TRIGGER_POINT_EOF &&
+	    !o_ctrl->parklens.owns_power &&
 	    settings->is_settings_valid && settings->request_id == apply->request_id) {
-		flush_work(&o_ctrl->parklens.work);
 		rc = cam_ois_apply_settings(o_ctrl, settings);
 		if (!rc)
 			delete_request(settings);
@@ -1270,6 +1225,8 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 	int32_t                         rc = 0;
 	int32_t                         i = 0;
 	uint32_t                        total_cmd_buf_in_bytes = 0;
+	bool                            reuse_power = false;
+	uint32_t                        packet_opcode;
 	struct common_header           *cmm_hdr = NULL;
 	uintptr_t                       generic_ptr;
 	struct cam_control             *ioctl_ctrl = NULL;
@@ -1321,7 +1278,13 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		goto put_ref;
 	}
 
-	switch (csl_packet->header.op_code & 0xFFFFFF) {
+	packet_opcode = csl_packet->header.op_code & 0xFFFFFF;
+	if (o_ctrl->parklens.owns_power && packet_opcode != CAM_OIS_PACKET_OPCODE_INIT) {
+		rc = packet_opcode == CAM_OIS_PACKET_OPCODE_OIS_PARKLENS ? 0 : -ENODEV;
+		goto end;
+	}
+
+	switch (packet_opcode) {
 	case CAM_OIS_PACKET_OPCODE_INIT:
 		CAM_DBG(CAM_OIS, "CAM_OIS_PACKET_OPCODE_INIT,num_cmd_buf %d",
 			csl_packet->num_cmd_buf);
@@ -1330,6 +1293,16 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			rc = -ENODEV;
 			goto end;
 		}
+
+		if (o_ctrl->cam_ois_state < CAM_OIS_ACQUIRE) {
+			rc = -EINVAL;
+			goto end;
+		}
+		reuse_power = o_ctrl->parklens.owns_power;
+		rc = cam_parklens_resume(&o_ctrl->parklens);
+		reuse_power = !rc && reuse_power && o_ctrl->parklens.powered;
+		if (rc)
+			goto end;
 
 		offset = (uint32_t *)&csl_packet->payload;
 		offset += (csl_packet->cmd_buf_offset / sizeof(uint32_t));
@@ -1385,7 +1358,17 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			CAM_DBG(CAM_OIS,
 					"cmm_hdr->cmd_type: %d", cmm_hdr->cmd_type);
 			switch (cmm_hdr->cmd_type) {
-			case CAMERA_SENSOR_CMD_TYPE_I2C_INFO:
+			case CAMERA_SENSOR_CMD_TYPE_I2C_INFO: {
+				struct cam_cmd_ois_info *info = (void *)cmd_buf;
+
+				if (reuse_power &&
+				    (remain_len < sizeof(*info) ||
+				     !cam_parklens_bus_matches(&o_ctrl->parklens, info->slave_addr,
+					info->i2c_freq_mode))) {
+					rc = -EINVAL;
+					break;
+				}
+
 				rc = cam_ois_slaveInfo_pkt_parser(
 					o_ctrl, cmd_buf, remain_len);
 				if (rc < 0) {
@@ -1394,8 +1377,12 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 					break;
 				}
 				break;
+			}
 			case CAMERA_SENSOR_CMD_TYPE_PWR_UP:
 			case CAMERA_SENSOR_CMD_TYPE_PWR_DOWN:
+				if (o_ctrl->parklens.powered)
+					break;
+
 				CAM_DBG(CAM_OIS,
 					"Received power settings buffer");
 				rc = cam_sensor_update_power_settings(
@@ -1483,7 +1470,7 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 				goto end;
 		}
 
-		if (o_ctrl->cam_ois_state != CAM_OIS_CONFIG) {
+		if (!o_ctrl->parklens.powered) {
 			rc = cam_ois_power_up(o_ctrl);
 			if (rc) {
 				CAM_ERR(CAM_OIS, " OIS Power up failed");
@@ -1740,8 +1727,7 @@ init_done:
 			CAM_OIS_PACKET_OPCODE_OIS_CHANGE_PWM)
 			rc = cam_ois_queue_request(o_ctrl, csl_packet, cmd_desc);
 		else if (!cam_cci_is_blocked(&o_ctrl->cci_error))
-			rc = cam_parklens_queue(&o_ctrl->parklens, o_ctrl->soc_info.dev,
-				&o_ctrl->io_master_info, cmd_desc, UINT_MAX);
+			rc = cam_parklens_queue(&o_ctrl->parklens, cmd_desc, UINT_MAX);
 		goto end;
 	case CAM_OIS_PACKET_OPCODE_WRITE_TIME: {
 		CAM_DBG(CAM_OIS,
@@ -1805,9 +1791,24 @@ init_done:
 pwr_dwn:
 	if (o_ctrl->cci_error.io_failures)
 		cam_cci_mark_init_failed(&o_ctrl->cci_error, &o_ctrl->io_master_info);
-	if (!cam_ois_power_down(o_ctrl))
+	if (!reuse_power && !cam_parklens_power_down(&o_ctrl->parklens))
 		o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
 end:
+	if (rc && reuse_power) {
+		delete_request(&o_ctrl->i2c_init_data);
+		delete_request(&o_ctrl->i2c_fwinit_data);
+		delete_request(&o_ctrl->i2c_calib_data);
+		delete_request(&o_ctrl->i2c_fw_version_data);
+		for (i = 0; i < MAX_OIS_FW_COUNT; i++) {
+			delete_request(&o_ctrl->i2c_fw_init_data[i]);
+			delete_request(&o_ctrl->i2c_fw_finalize_data[i]);
+		}
+
+		if (!cam_parklens_power_down(&o_ctrl->parklens)) {
+			cam_parklens_free_power_settings(&o_ctrl->parklens);
+			o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
+		}
+	}
 	if (postinit.is_settings_valid)
 		delete_request(&postinit);
 	cam_common_mem_free(csl_packet);
@@ -1819,21 +1820,19 @@ put_ref:
 void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 {
 	int rc = 0, i = 0;
-	struct cam_ois_soc_private *soc_private =
-		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
-	struct cam_sensor_power_ctrl_t *power_info = &soc_private->power_info;
 
-	flush_work(&o_ctrl->parklens.work);
+	cam_parklens_stop(&o_ctrl->parklens);
+	rc = cam_parklens_power_down(&o_ctrl->parklens);
+	if (rc)
+		CAM_ERR(CAM_OIS, "Power down failed: %d", rc);
+	else
+		cam_parklens_free_power_settings(&o_ctrl->parklens);
+
+
 	cam_ois_delete_pwm_settings(o_ctrl, true, 0);
 	o_ctrl->last_pwm_flush = 0;
 	if (o_ctrl->cam_ois_state == CAM_OIS_INIT)
 		return;
-
-	if (o_ctrl->cam_ois_state >= CAM_OIS_CONFIG) {
-		rc = cam_ois_power_down(o_ctrl);
-		if (rc < 0)
-			CAM_ERR(CAM_OIS, "OIS Power down failed");
-	}
 
 	if (o_ctrl->cam_ois_state >= CAM_OIS_ACQUIRE) {
 		rc = cam_destroy_device_hdl(o_ctrl->bridge_intf.device_hdl);
@@ -1884,13 +1883,6 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 	if (o_ctrl->i2c_init_data.is_settings_valid == 1)
 		delete_request(&o_ctrl->i2c_init_data);
 
-	kfree(power_info->power_setting);
-	kfree(power_info->power_down_setting);
-	power_info->power_setting = NULL;
-	power_info->power_down_setting = NULL;
-	power_info->power_down_setting_size = 0;
-	power_info->power_setting_size = 0;
-
 	cam_cci_finish_session(&o_ctrl->cci_error);
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
 }
@@ -1907,8 +1899,6 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 	int                              rc = 0, i = 0;
 	struct cam_ois_query_cap_t       ois_cap = {0};
 	struct cam_control              *cmd = (struct cam_control *)arg;
-	struct cam_ois_soc_private      *soc_private = NULL;
-	struct cam_sensor_power_ctrl_t  *power_info = NULL;
 
 	if (!o_ctrl || !cmd) {
 		CAM_ERR(CAM_OIS, "Invalid arguments");
@@ -1921,12 +1911,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		return -EINVAL;
 	}
 
-	soc_private =
-		(struct cam_ois_soc_private *)o_ctrl->soc_info.soc_private;
-	power_info = &soc_private->power_info;
-
 	mutex_lock(&(o_ctrl->ois_mutex));
-	flush_work(&o_ctrl->parklens.work);
 	switch (cmd->op_code) {
 	case CAM_QUERY_CAP:
 		ois_cap.slot_info = o_ctrl->soc_info.index;
@@ -1950,7 +1935,8 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
 		break;
 	case CAM_START_DEV:
-		if (o_ctrl->cam_ois_state != CAM_OIS_CONFIG) {
+		if (o_ctrl->cam_ois_state != CAM_OIS_CONFIG ||
+		    o_ctrl->parklens.owns_power) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_OIS,
 			"Not in right state for start : %d",
@@ -1974,14 +1960,6 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			goto release_mutex;
 		}
 
-		if (o_ctrl->cam_ois_state == CAM_OIS_CONFIG) {
-			rc = cam_ois_power_down(o_ctrl);
-			if (rc < 0) {
-				CAM_ERR(CAM_OIS, "OIS Power down failed");
-				goto release_mutex;
-			}
-		}
-
 		if (o_ctrl->bridge_intf.device_hdl == -1) {
 			CAM_ERR(CAM_OIS, "link hdl: %d device hdl: %d",
 				o_ctrl->bridge_intf.device_hdl,
@@ -1989,6 +1967,14 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 			rc = -EINVAL;
 			goto release_mutex;
 		}
+		if (!o_ctrl->parklens.owns_power) {
+			rc = cam_parklens_power_down(&o_ctrl->parklens);
+			if (rc < 0) {
+				CAM_ERR(CAM_OIS, "OIS Power down failed");
+				goto release_mutex;
+			}
+		}
+
 		rc = cam_destroy_device_hdl(o_ctrl->bridge_intf.device_hdl);
 		if (rc < 0)
 			CAM_ERR(CAM_OIS, "destroying the device hdl");
@@ -2000,12 +1986,8 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		cam_ois_delete_pwm_settings(o_ctrl, true, 0);
 		o_ctrl->last_pwm_flush = 0;
 
-		kfree(power_info->power_setting);
-		kfree(power_info->power_down_setting);
-		power_info->power_setting = NULL;
-		power_info->power_down_setting = NULL;
-		power_info->power_down_setting_size = 0;
-		power_info->power_setting_size = 0;
+		if (!o_ctrl->parklens.owns_power)
+			cam_parklens_free_power_settings(&o_ctrl->parklens);
 
 		if (o_ctrl->i2c_mode_data.is_settings_valid == 1)
 			delete_request(&o_ctrl->i2c_mode_data);

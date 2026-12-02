@@ -165,10 +165,12 @@ static struct v4l2_subdev_ops cam_ois_subdev_ops = {
 
 static int cam_ois_init_subdev_param(struct cam_ois_ctrl_t *o_ctrl)
 {
+	struct cam_ois_soc_private *soc_private = o_ctrl->soc_info.soc_private;
 	int rc = 0, i;
 
 	mutex_init(&o_ctrl->ois_mutex);
-	cam_parklens_init(&o_ctrl->parklens);
+	cam_parklens_init(&o_ctrl->parklens, &o_ctrl->io_master_info,
+		&o_ctrl->soc_info, &soc_private->power_info);
 	INIT_LIST_HEAD(&(o_ctrl->i2c_init_data.list_head));
 	INIT_LIST_HEAD(&(o_ctrl->i2c_calib_data.list_head));
 	INIT_LIST_HEAD(&(o_ctrl->i2c_fwinit_data.list_head));
@@ -293,6 +295,12 @@ static void cam_ois_i2c_component_unbind(struct device *dev,
 	CAM_INFO(CAM_OIS, "i2c driver remove invoked");
 	soc_info = &o_ctrl->soc_info;
 
+	mutex_lock(&(o_ctrl->ois_mutex));
+	cam_ois_shutdown(o_ctrl);
+	cam_parklens_free_power_settings(&o_ctrl->parklens);
+	cam_ois_release_fw_cache(o_ctrl);
+	mutex_unlock(&(o_ctrl->ois_mutex));
+
 	for (i = 0; i < soc_info->num_clk; i++) {
 		if (!soc_info->clk[i]) {
 			CAM_DBG(CAM_OIS, "%s handle is NULL skip put",
@@ -302,10 +310,6 @@ static void cam_ois_i2c_component_unbind(struct device *dev,
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
 	}
 
-	mutex_lock(&(o_ctrl->ois_mutex));
-	cam_ois_shutdown(o_ctrl);
-	cam_ois_release_fw_cache(o_ctrl);
-	mutex_unlock(&(o_ctrl->ois_mutex));
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
 	kfree(o_ctrl->soc_info.soc_private);
@@ -458,6 +462,12 @@ static void cam_ois_component_unbind(struct device *dev,
 
 	CAM_INFO(CAM_OIS, "platform driver remove invoked");
 	soc_info = &o_ctrl->soc_info;
+	mutex_lock(&(o_ctrl->ois_mutex));
+	cam_ois_shutdown(o_ctrl);
+	cam_parklens_free_power_settings(&o_ctrl->parklens);
+	cam_ois_release_fw_cache(o_ctrl);
+	mutex_unlock(&(o_ctrl->ois_mutex));
+
 	for (i = 0; i < soc_info->num_clk; i++) {
 		if (!soc_info->clk[i]) {
 			CAM_DBG(CAM_OIS, "%s handle is NULL skip put",
@@ -467,10 +477,6 @@ static void cam_ois_component_unbind(struct device *dev,
 		devm_clk_put(soc_info->dev, soc_info->clk[i]);
 	}
 
-	mutex_lock(&(o_ctrl->ois_mutex));
-	cam_ois_shutdown(o_ctrl);
-	cam_ois_release_fw_cache(o_ctrl);
-	mutex_unlock(&(o_ctrl->ois_mutex));
 	cam_unregister_subdev(&(o_ctrl->v4l2_dev_str));
 
 	kfree(o_ctrl->soc_info.soc_private);

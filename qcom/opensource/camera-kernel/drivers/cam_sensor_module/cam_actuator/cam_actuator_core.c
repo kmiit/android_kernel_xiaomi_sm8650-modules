@@ -121,47 +121,11 @@ static int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 		goto cci_failure;
 	}
 
+	a_ctrl->parklens.powered = true;
 	return rc;
 cci_failure:
 	if (cam_sensor_util_power_down(power_info, soc_info))
 		CAM_ERR(CAM_ACTUATOR, "Power down failure");
-
-	return rc;
-}
-
-static int32_t cam_actuator_power_down(struct cam_actuator_ctrl_t *a_ctrl)
-{
-	int32_t rc = 0;
-	struct cam_sensor_power_ctrl_t *power_info;
-	struct mutex *power_lock;
-	struct cam_hw_soc_info *soc_info = &a_ctrl->soc_info;
-	struct cam_actuator_soc_private  *soc_private;
-
-	if (!a_ctrl) {
-		CAM_ERR(CAM_ACTUATOR, "failed: a_ctrl %pK", a_ctrl);
-		return -EINVAL;
-	}
-
-	soc_private =
-		(struct cam_actuator_soc_private *)a_ctrl->soc_info.soc_private;
-	power_info = &soc_private->power_info;
-	soc_info = &a_ctrl->soc_info;
-
-	if (!power_info) {
-		CAM_ERR(CAM_ACTUATOR, "failed: power_info %pK", power_info);
-		return -EINVAL;
-	}
-	power_lock = camera_io_lock_cci_power(&a_ctrl->io_master_info);
-	rc = cam_sensor_util_power_down(power_info, soc_info);
-	if (!rc)
-		camera_io_release(&a_ctrl->io_master_info);
-	if (power_lock)
-		mutex_unlock(power_lock);
-	if (rc) {
-		CAM_ERR(CAM_ACTUATOR, "power down the core is failed:%d", rc);
-		return rc;
-	}
-
 
 	return rc;
 }
@@ -326,7 +290,8 @@ int32_t cam_actuator_apply_request(struct cam_req_mgr_apply_request *apply)
 
 	CAM_DBG(CAM_ACTUATOR, "Request Id: %lld", apply->request_id);
 	mutex_lock(&(a_ctrl->actuator_mutex));
-	flush_work(&a_ctrl->parklens.work);
+	if (a_ctrl->parklens.owns_power)
+		goto release_mutex;
 	if ((apply->request_id ==
 		a_ctrl->i2c_data.per_frame[request_id].request_id) &&
 		(a_ctrl->i2c_data.per_frame[request_id].is_settings_valid)
@@ -452,6 +417,8 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 	int32_t  rc = 0;
 	int32_t  i = 0;
 	uint32_t total_cmd_buf_in_bytes = 0;
+	bool reuse_power = false;
+	uint32_t packet_opcode;
 	size_t   len_of_buff = 0;
 	size_t   remain_len = 0;
 	uint32_t *offset = NULL;
@@ -528,8 +495,24 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 	if (csl_packet->header.request_id > a_ctrl->last_flush_req)
 		a_ctrl->last_flush_req = 0;
 
-	switch (csl_packet->header.op_code & 0xFFFFFF) {
+	packet_opcode = csl_packet->header.op_code & 0xFFFFFF;
+	if (a_ctrl->parklens.owns_power && packet_opcode != CAM_ACTUATOR_PACKET_OPCODE_INIT) {
+		rc = packet_opcode == CAM_ACTUATOR_PACKET_OPCODE_PARKLENS ? 0 : -ENODEV;
+		goto end;
+	}
+
+	switch (packet_opcode) {
 	case CAM_ACTUATOR_PACKET_OPCODE_INIT:
+		if (a_ctrl->cam_act_state < CAM_ACTUATOR_ACQUIRE) {
+			rc = -EINVAL;
+			goto end;
+		}
+		reuse_power = a_ctrl->parklens.owns_power;
+		rc = cam_parklens_resume(&a_ctrl->parklens);
+		reuse_power = !rc && reuse_power && a_ctrl->parklens.powered;
+		if (rc)
+			goto end;
+
 		offset = (uint32_t *)&csl_packet->payload;
 		offset += (csl_packet->cmd_buf_offset / sizeof(uint32_t));
 		cmd_desc = (struct cam_cmd_buf_desc *)(offset);
@@ -538,7 +521,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		for (i = 0; i < csl_packet->num_cmd_buf; i++) {
 			rc = cam_packet_util_validate_cmd_desc(&cmd_desc[i]);
 			if (rc)
-				return rc;
+				goto end;
 
 			total_cmd_buf_in_bytes = cmd_desc[i].length;
 			if (!total_cmd_buf_in_bytes)
@@ -570,7 +553,18 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			cmm_hdr = (struct common_header *)cmd_buf;
 
 			switch (cmm_hdr->cmd_type) {
-			case CAMERA_SENSOR_CMD_TYPE_I2C_INFO:
+			case CAMERA_SENSOR_CMD_TYPE_I2C_INFO: {
+				struct cam_cmd_i2c_info *info = (void *)cmd_buf;
+
+				if (reuse_power &&
+				    (remain_len < sizeof(*info) ||
+				     !cam_parklens_bus_matches(&a_ctrl->parklens, info->slave_addr,
+					info->i2c_freq_mode))) {
+					rc = -EINVAL;
+					cam_mem_put_cpu_buf(cmd_desc[i].mem_handle);
+					goto end;
+				}
+
 				CAM_DBG(CAM_ACTUATOR,
 					"Received slave info buffer");
 				rc = cam_actuator_slaveInfo_pkt_parser(
@@ -582,8 +576,12 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 					goto end;
 				}
 				break;
+			}
 			case CAMERA_SENSOR_CMD_TYPE_PWR_UP:
 			case CAMERA_SENSOR_CMD_TYPE_PWR_DOWN:
+				if (a_ctrl->parklens.powered)
+					break;
+
 				CAM_DBG(CAM_ACTUATOR,
 					"Received power settings buffer");
 				rc = cam_sensor_update_power_settings(
@@ -629,7 +627,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			goto end;
 		}
 
-		if (a_ctrl->cam_act_state == CAM_ACTUATOR_ACQUIRE) {
+		if (!a_ctrl->parklens.powered) {
 			rc = cam_actuator_power_up(a_ctrl);
 			if (rc < 0) {
 				CAM_ERR(CAM_ACTUATOR,
@@ -637,8 +635,9 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 				delete_request(&a_ctrl->i2c_data.init_settings);
 				goto end;
 			}
-			a_ctrl->cam_act_state = CAM_ACTUATOR_CONFIG;
 		}
+		if (a_ctrl->cam_act_state == CAM_ACTUATOR_ACQUIRE)
+			a_ctrl->cam_act_state = CAM_ACTUATOR_CONFIG;
 
 		rc = cam_actuator_apply_settings(a_ctrl,
 			&a_ctrl->i2c_data.init_settings);
@@ -756,8 +755,7 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)&csl_packet->payload +
 			csl_packet->cmd_buf_offset);
 		if (!cam_cci_is_blocked(&a_ctrl->cci_error))
-			rc = cam_parklens_queue(&a_ctrl->parklens, a_ctrl->soc_info.dev,
-				&a_ctrl->io_master_info, cmd_desc, 10);
+			rc = cam_parklens_queue(&a_ctrl->parklens, cmd_desc, 10);
 		break;
 	case CAM_ACTUATOR_PACKET_OPCODE_READ: {
 		uint64_t qtime_ns;
@@ -854,6 +852,13 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 	}
 
 end:
+	if (rc < 0 && reuse_power) {
+		delete_request(&a_ctrl->i2c_data.init_settings);
+		if (!cam_parklens_power_down(&a_ctrl->parklens)) {
+			cam_parklens_free_power_settings(&a_ctrl->parklens);
+			a_ctrl->cam_act_state = CAM_ACTUATOR_ACQUIRE;
+		}
+	}
 	cam_common_mem_free(csl_packet);
 put_buf:
 	cam_mem_put_cpu_buf(config.packet_handle);
@@ -863,21 +868,16 @@ put_buf:
 void cam_actuator_shutdown(struct cam_actuator_ctrl_t *a_ctrl)
 {
 	int rc = 0;
-	struct cam_actuator_soc_private  *soc_private =
-		(struct cam_actuator_soc_private *)a_ctrl->soc_info.soc_private;
-	struct cam_sensor_power_ctrl_t *power_info =
-		&soc_private->power_info;
 
-	flush_work(&a_ctrl->parklens.work);
+	cam_parklens_stop(&a_ctrl->parklens);
+	rc = cam_parklens_power_down(&a_ctrl->parklens);
+	if (rc)
+		CAM_ERR(CAM_ACTUATOR, "Power down failed: %d", rc);
+	else
+		cam_parklens_free_power_settings(&a_ctrl->parklens);
+
 	if (a_ctrl->cam_act_state == CAM_ACTUATOR_INIT)
 		return;
-
-	if (a_ctrl->cam_act_state >= CAM_ACTUATOR_CONFIG) {
-		rc = cam_actuator_power_down(a_ctrl);
-		if (rc < 0)
-			CAM_ERR(CAM_ACTUATOR, "Actuator Power down failed");
-		a_ctrl->cam_act_state = CAM_ACTUATOR_ACQUIRE;
-	}
 
 	if (a_ctrl->cam_act_state >= CAM_ACTUATOR_ACQUIRE) {
 		rc = cam_destroy_device_hdl(a_ctrl->bridge_intf.device_hdl);
@@ -888,12 +888,6 @@ void cam_actuator_shutdown(struct cam_actuator_ctrl_t *a_ctrl)
 		a_ctrl->bridge_intf.session_hdl = -1;
 	}
 
-	kfree(power_info->power_setting);
-	kfree(power_info->power_down_setting);
-	power_info->power_setting = NULL;
-	power_info->power_down_setting = NULL;
-	power_info->power_setting_size = 0;
-	power_info->power_down_setting_size = 0;
 	a_ctrl->last_flush_req = 0;
 
 	cam_cci_finish_session(&a_ctrl->cci_error);
@@ -905,18 +899,11 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 {
 	int rc = 0;
 	struct cam_control *cmd = (struct cam_control *)arg;
-	struct cam_actuator_soc_private *soc_private = NULL;
-	struct cam_sensor_power_ctrl_t  *power_info = NULL;
 
 	if (!a_ctrl || !cmd) {
 		CAM_ERR(CAM_ACTUATOR, "Invalid Args");
 		return -EINVAL;
 	}
-
-	soc_private =
-		(struct cam_actuator_soc_private *)a_ctrl->soc_info.soc_private;
-
-	power_info = &soc_private->power_info;
 
 	if (cmd->handle_type != CAM_HANDLE_USER_POINTER) {
 		CAM_ERR(CAM_ACTUATOR, "Invalid handle type: %d",
@@ -927,7 +914,6 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 	CAM_DBG(CAM_ACTUATOR, "Opcode to Actuator: %d", cmd->op_code);
 
 	mutex_lock(&(a_ctrl->actuator_mutex));
-	flush_work(&a_ctrl->parklens.work);
 	switch (cmd->op_code) {
 	case CAM_ACQUIRE_DEV: {
 		struct cam_sensor_acquire_dev actuator_acq_dev;
@@ -993,15 +979,6 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 			goto release_mutex;
 		}
 
-		if (a_ctrl->cam_act_state == CAM_ACTUATOR_CONFIG) {
-			rc = cam_actuator_power_down(a_ctrl);
-			if (rc < 0) {
-				CAM_ERR(CAM_ACTUATOR,
-					"Actuator Power Down Failed");
-				goto release_mutex;
-			}
-		}
-
 		if (a_ctrl->bridge_intf.link_hdl != -1) {
 			CAM_ERR(CAM_ACTUATOR,
 				"Device [%d] still active on link 0x%x",
@@ -1009,6 +986,15 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 				a_ctrl->bridge_intf.link_hdl);
 			rc = -EAGAIN;
 			goto release_mutex;
+		}
+
+		if (!a_ctrl->parklens.owns_power) {
+			rc = cam_parklens_power_down(&a_ctrl->parklens);
+			if (rc < 0) {
+				CAM_ERR(CAM_ACTUATOR,
+					"Actuator Power Down Failed");
+				goto release_mutex;
+			}
 		}
 
 		rc = cam_destroy_device_hdl(a_ctrl->bridge_intf.device_hdl);
@@ -1020,12 +1006,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 		cam_cci_finish_session(&a_ctrl->cci_error);
 		a_ctrl->cam_act_state = CAM_ACTUATOR_INIT;
 		a_ctrl->last_flush_req = 0;
-		kfree(power_info->power_setting);
-		kfree(power_info->power_down_setting);
-		power_info->power_setting = NULL;
-		power_info->power_down_setting = NULL;
-		power_info->power_down_setting_size = 0;
-		power_info->power_setting_size = 0;
+		if (!a_ctrl->parklens.owns_power)
+			cam_parklens_free_power_settings(&a_ctrl->parklens);
 	}
 		break;
 	case CAM_QUERY_CAP: {
@@ -1042,7 +1024,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 	}
 		break;
 	case CAM_START_DEV: {
-		if (a_ctrl->cam_act_state != CAM_ACTUATOR_CONFIG) {
+		if (a_ctrl->cam_act_state != CAM_ACTUATOR_CONFIG ||
+		    a_ctrl->parklens.owns_power) {
 			rc = -EINVAL;
 			CAM_WARN(CAM_ACTUATOR,
 			"Not in right state to start : %d",

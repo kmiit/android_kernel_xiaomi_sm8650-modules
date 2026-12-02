@@ -152,9 +152,11 @@ static const struct v4l2_subdev_internal_ops cam_actuator_internal_ops = {
 
 static int cam_actuator_init_subdev(struct cam_actuator_ctrl_t *a_ctrl)
 {
+	struct cam_actuator_soc_private *soc_private = a_ctrl->soc_info.soc_private;
 	int rc = 0;
 
-	cam_parklens_init(&a_ctrl->parklens);
+	cam_parklens_init(&a_ctrl->parklens, &a_ctrl->io_master_info,
+		&a_ctrl->soc_info, &soc_private->power_info);
 	a_ctrl->v4l2_dev_str.internal_ops =
 		&cam_actuator_internal_ops;
 	a_ctrl->v4l2_dev_str.ops =
@@ -291,6 +293,7 @@ static void cam_actuator_i2c_component_unbind(struct device *dev,
 	CAM_INFO(CAM_ACTUATOR, "i2c remove invoked");
 	mutex_lock(&(a_ctrl->actuator_mutex));
 	cam_actuator_shutdown(a_ctrl);
+	cam_parklens_free_power_settings(&a_ctrl->parklens);
 	mutex_unlock(&(a_ctrl->actuator_mutex));
 	cam_unregister_subdev(&(a_ctrl->v4l2_dev_str));
 
@@ -470,6 +473,7 @@ static void cam_actuator_platform_component_unbind(struct device *dev,
 
 	mutex_lock(&(a_ctrl->actuator_mutex));
 	cam_actuator_shutdown(a_ctrl);
+	cam_parklens_free_power_settings(&a_ctrl->parklens);
 	mutex_unlock(&(a_ctrl->actuator_mutex));
 	cam_unregister_subdev(&(a_ctrl->v4l2_dev_str));
 
