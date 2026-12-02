@@ -1631,84 +1631,35 @@ init_done:
 	case CAM_OIS_PACKET_OPCODE_READ: {
 		uint64_t qtime_ns;
 		struct cam_buf_io_cfg *io_cfg;
-		struct i2c_settings_array i2c_read_settings;
+		struct i2c_settings_array i2c_read_settings = { 0 };
 
-		CAM_DBG(CAM_OIS, "CAM_OIS_PACKET_OPCODE_READ");
-
-		if (o_ctrl->cam_ois_state < CAM_OIS_CONFIG) {
-			rc = -EINVAL;
-			CAM_WARN(CAM_OIS,
-				"Not in right state to read OIS: %d",
-				o_ctrl->cam_ois_state);
-			goto end;
-		}
-		CAM_DBG(CAM_OIS, "number of I/O configs: %d:",
-			csl_packet->num_io_configs);
-		if (csl_packet->num_io_configs == 0) {
-			CAM_ERR(CAM_OIS, "No I/O configs to process");
+		if (o_ctrl->cam_ois_state < CAM_OIS_CONFIG ||
+			!csl_packet->num_io_configs || !csl_packet->num_cmd_buf) {
 			rc = -EINVAL;
 			goto end;
 		}
 
-		INIT_LIST_HEAD(&(i2c_read_settings.list_head));
-
-		io_cfg = (struct cam_buf_io_cfg *) ((uint8_t *)
-			&csl_packet->payload +
+		io_cfg = (struct cam_buf_io_cfg *)((uint8_t *)&csl_packet->payload +
 			csl_packet->io_configs_offset);
-
-		/* validate read data io config */
-		if (io_cfg == NULL) {
-			CAM_ERR(CAM_OIS, "I/O config is invalid(NULL)");
-			rc = -EINVAL;
-			goto end;
-		}
-
-		offset = (uint32_t *)&csl_packet->payload;
-		offset += (csl_packet->cmd_buf_offset / sizeof(uint32_t));
-		cmd_desc = (struct cam_cmd_buf_desc *)(offset);
+		cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)&csl_packet->payload +
+			csl_packet->cmd_buf_offset);
+		INIT_LIST_HEAD(&i2c_read_settings.list_head);
 		i2c_read_settings.is_settings_valid = 1;
-		i2c_read_settings.request_id = 0;
+
 		rc = cam_sensor_i2c_command_parser(&o_ctrl->io_master_info,
-			&i2c_read_settings,
-			cmd_desc, 1, &io_cfg[0]);
-		if (rc < 0) {
-			CAM_ERR(CAM_OIS, "OIS read pkt parsing failed: %d", rc);
-			goto end;
-		}
+			&i2c_read_settings, cmd_desc, csl_packet->num_cmd_buf, &io_cfg[0]);
+		if (!rc)
+			rc = cam_sensor_util_get_current_qtimer_ns(&qtime_ns);
+		if (!rc)
+			rc = cam_sensor_i2c_read_write_ois_data(&i2c_read_settings,
+				&o_ctrl->io_master_info);
+		if (!rc && csl_packet->num_io_configs > 1)
+			rc = cam_sensor_util_write_qtimer_to_io_buffer(qtime_ns, &io_cfg[1]);
 
-		rc = cam_sensor_util_get_current_qtimer_ns(&qtime_ns);
-		if (rc < 0) {
-			CAM_ERR(CAM_OIS, "failed to get qtimer rc:%d");
-			goto end;
-		}
-
-		rc = cam_sensor_i2c_read_data(
-			&i2c_read_settings,
-			&o_ctrl->io_master_info);
-		if (rc < 0) {
-			CAM_ERR(CAM_OIS, "cannot read data rc: %d", rc);
-			delete_request(&i2c_read_settings);
-			goto end;
-		}
-
-		if (csl_packet->num_io_configs > 1) {
-			rc = cam_sensor_util_write_qtimer_to_io_buffer(
-				qtime_ns, &io_cfg[1]);
-			if (rc < 0) {
-				CAM_ERR(CAM_OIS,
-					"write qtimer failed rc: %d", rc);
-				delete_request(&i2c_read_settings);
-				goto end;
-			}
-		}
-
-		rc = delete_request(&i2c_read_settings);
-		if (rc < 0) {
-			CAM_ERR(CAM_OIS,
-				"Failed in deleting the read settings");
-			goto end;
-		}
-		break;
+		delete_request(&i2c_read_settings);
+		if (rc)
+			CAM_ERR(CAM_OIS, "OIS read failed: %d", rc);
+		goto end;
 	}
 	case CAM_OIS_PACKET_NOP:
 		if (o_ctrl->cam_ois_state < CAM_OIS_CONFIG) {
