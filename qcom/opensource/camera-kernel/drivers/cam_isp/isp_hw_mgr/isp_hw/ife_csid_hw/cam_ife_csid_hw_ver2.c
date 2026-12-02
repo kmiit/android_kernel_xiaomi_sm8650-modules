@@ -5,6 +5,7 @@
  */
 
 #include <linux/iopoll.h>
+#include <linux/moduleparam.h>
 #include <linux/slab.h>
 
 #include <media/cam_isp.h>
@@ -57,6 +58,10 @@
 #define CAM_IFE_CSID_MAX_OUT_OF_SYNC_ERR_COUNT         3
 
 #define CAM_CSID_IRQ_CTRL_NAME_LEN                     10
+
+/* CameraDFX reads the last error time in seconds, indexed by CSI PHY. */
+static long ife_mqs_node1[20];
+module_param_array(ife_mqs_node1, long, NULL, 0644);
 
 static void cam_ife_csid_ver2_print_debug_reg_status(
 	struct cam_ife_csid_ver2_hw *csid_hw,
@@ -1342,6 +1347,7 @@ static int cam_ife_csid_ver2_rx_err_bottom_half(
 	uint8_t                                    *log_buf = NULL;
 	uint32_t                                    irq_status;
 	uint32_t                                    rx_irq_status = 0;
+	bool                                        record_phy_error = false;
 	size_t                                      len = 0, i;
 	uint32_t                                    val = 0;
 	uint32_t                                    event_type = 0;
@@ -1402,12 +1408,14 @@ static int cam_ife_csid_ver2_rx_err_bottom_half(
 		}
 
 		if (irq_status & IFE_CSID_VER2_RX_ERROR_CPHY_PH_CRC) {
+			record_phy_error = true;
 			event_type |= CAM_ISP_HW_ERROR_CSID_PKT_HDR_CORRUPTED;
 			CAM_ERR_BUF(CAM_ISP, log_buf, CAM_IFE_CSID_LOG_BUF_LEN, &len,
 				"CPHY_PH_CRC: Pkt Hdr CRC mismatch");
 		}
 
 		if (irq_status & IFE_CSID_VER2_RX_STREAM_UNDERFLOW) {
+			record_phy_error = true;
 			event_type |= CAM_ISP_HW_ERROR_CSID_MISSING_PKT_HDR_DATA;
 			val = cam_io_r_mb(soc_info->reg_map[0].mem_base +
 				csi2_reg->captured_long_pkt_0_addr);
@@ -1418,6 +1426,7 @@ static int cam_ife_csid_ver2_rx_err_bottom_half(
 		}
 
 		if (irq_status & IFE_CSID_VER2_RX_ERROR_ECC) {
+			record_phy_error = true;
 			event_type |= CAM_ISP_HW_ERROR_CSID_PKT_HDR_CORRUPTED;
 			CAM_ERR_BUF(CAM_ISP, log_buf,
 				CAM_IFE_CSID_LOG_BUF_LEN, &len,
@@ -1442,6 +1451,7 @@ static int cam_ife_csid_ver2_rx_err_bottom_half(
 		}
 
 		if (irq_status & IFE_CSID_VER2_RX_ERROR_CRC) {
+			record_phy_error = true;
 			event_type |= CAM_ISP_HW_ERROR_CSID_PKT_PAYLOAD_CORRUPTED;
 			long_pkt_ftr_val = cam_io_r_mb(soc_info->reg_map[0].mem_base +
 				csi2_reg->captured_long_pkt_ftr_addr);
@@ -1478,6 +1488,7 @@ static int cam_ife_csid_ver2_rx_err_bottom_half(
 	if (irq_status) {
 		len = 0;
 		if (irq_status & IFE_CSID_VER2_RX_CPHY_SOT_RECEPTION) {
+			record_phy_error = true;
 			CAM_ERR_BUF(CAM_ISP, log_buf, CAM_IFE_CSID_LOG_BUF_LEN, &len,
 				"CPHY_SOT_RECEPTION: Less SOTs on lane/s");
 		}
@@ -1510,6 +1521,9 @@ static int cam_ife_csid_ver2_rx_err_bottom_half(
 		payload->irq_reg_val);
 
 	data_idx = (int)(csid_hw->rx_cfg.phy_sel - csid_reg->cmn_reg->phy_sel_base_idx);
+	if (record_phy_error && (unsigned int)data_idx < ARRAY_SIZE(ife_mqs_node1))
+		WRITE_ONCE(ife_mqs_node1[data_idx], ktime_get_real_seconds());
+
 	if ((!csid_hw->flags.reset_awaited) && csid_hw->flags.fatal_err_detected) {
 		if (!event_type)
 			event_type |= CAM_ISP_HW_ERROR_CSID_FATAL;
