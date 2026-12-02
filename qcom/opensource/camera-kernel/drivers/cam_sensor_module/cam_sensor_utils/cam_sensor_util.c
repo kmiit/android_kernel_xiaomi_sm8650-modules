@@ -1003,7 +1003,7 @@ int cam_sensor_util_i2c_apply_setting(
 }
 
 static int cam_sensor_i2c_read_setting(struct camera_io_master *io_master,
-	struct i2c_settings_list *entry, size_t *offset)
+	struct i2c_settings_list *entry, size_t *offset, bool *io_failed)
 {
 	struct cam_sensor_i2c_reg_setting *settings = &entry->i2c_settings;
 	size_t bytes;
@@ -1035,7 +1035,7 @@ static int cam_sensor_i2c_read_setting(struct camera_io_master *io_master,
 		rc = camera_io_dev_read_seq(io_master, settings->reg_setting[0].reg_addr,
 			buffer, settings->addr_type, settings->data_type, settings->size);
 		if (rc < 0)
-			return rc;
+			goto io_failure;
 	} else {
 		for (i = 0; i < settings->size; i++) {
 			struct cam_sensor_i2c_reg_array *reg = &settings->reg_setting[i];
@@ -1043,7 +1043,7 @@ static int cam_sensor_i2c_read_setting(struct camera_io_master *io_master,
 			rc = camera_io_dev_read(io_master, reg->reg_addr, &reg->reg_data,
 				settings->addr_type, settings->data_type, false);
 			if (rc < 0)
-				return rc;
+				goto io_failure;
 
 			memcpy(buffer, &reg->reg_data, settings->data_type);
 			buffer += settings->data_type;
@@ -1052,6 +1052,11 @@ static int cam_sensor_i2c_read_setting(struct camera_io_master *io_master,
 	*offset += bytes;
 
 	return 0;
+
+io_failure:
+	if (io_failed)
+		*io_failed = true;
+	return rc;
 }
 
 int32_t cam_sensor_i2c_read_data(struct i2c_settings_array *i2c_settings,
@@ -1063,7 +1068,7 @@ int32_t cam_sensor_i2c_read_data(struct i2c_settings_array *i2c_settings,
 	list_for_each_entry(entry, &i2c_settings->list_head, list) {
 		size_t offset = 0;
 
-		rc = cam_sensor_i2c_read_setting(io_master_info, entry, &offset);
+		rc = cam_sensor_i2c_read_setting(io_master_info, entry, &offset, NULL);
 		if (rc)
 			return rc;
 	}
@@ -1086,7 +1091,7 @@ uint32_t cam_sensor_cci_error_code(enum cam_sensor_i2c_cmd_type op)
 }
 
 int cam_sensor_i2c_read_write_ois_data(struct i2c_settings_array *i2c_settings,
-	struct camera_io_master *io_master_info)
+	struct camera_io_master *io_master_info, bool *io_failed)
 {
 	struct i2c_settings_list *entry;
 	size_t offset = 0;
@@ -1097,10 +1102,12 @@ int cam_sensor_i2c_read_write_ois_data(struct i2c_settings_array *i2c_settings,
 		switch (entry->op_code) {
 		case CAM_SENSOR_I2C_WRITE_RANDOM:
 			rc = camera_io_dev_write(io_master_info, &entry->i2c_settings);
+			if (rc < 0)
+				*io_failed = true;
 			break;
 		case CAM_SENSOR_I2C_READ_RANDOM:
 		case CAM_SENSOR_I2C_READ_SEQ:
-			rc = cam_sensor_i2c_read_setting(io_master_info, entry, &offset);
+			rc = cam_sensor_i2c_read_setting(io_master_info, entry, &offset, io_failed);
 			break;
 		default:
 			return -EINVAL;

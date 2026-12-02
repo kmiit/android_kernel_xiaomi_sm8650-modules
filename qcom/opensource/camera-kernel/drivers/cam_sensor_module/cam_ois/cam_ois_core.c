@@ -194,6 +194,7 @@ static int cam_ois_power_up(struct cam_ois_ctrl_t *o_ctrl)
 
 	rc = camera_io_init(&o_ctrl->io_master_info);
 	if (rc) {
+		cam_cci_mark_init_failed(&o_ctrl->cci_error, &o_ctrl->io_master_info);
 		CAM_ERR(CAM_OIS, "cci_init failed: rc: %d", rc);
 		goto cci_failure;
 	}
@@ -375,15 +376,17 @@ static int cam_ois_apply_settings(struct cam_ois_ctrl_t *o_ctrl,
 		return -EINVAL;
 	}
 
-	list_for_each_entry(i2c_list,
-		&(i2c_set->list_head), list) {
-		if (i2c_list->op_code ==  CAM_SENSOR_I2C_WRITE_RANDOM) {
+	list_for_each_entry(i2c_list, &i2c_set->list_head, list) {
+		if (cam_cci_is_blocked(&o_ctrl->cci_error))
+			return -ENODEV;
+
+		if (i2c_list->op_code == CAM_SENSOR_I2C_WRITE_RANDOM) {
 			rc = camera_io_dev_write(&(o_ctrl->io_master_info),
 				&(i2c_list->i2c_settings));
 			if (rc < 0) {
 				CAM_ERR(CAM_OIS,
 					"Failed in Applying i2c wrt settings");
-				return rc;
+				goto io_failure;
 			}
 		} else if (i2c_list->op_code == CAM_SENSOR_I2C_WRITE_SEQ) {
 			rc = camera_io_dev_write_continuous(
@@ -394,7 +397,7 @@ static int cam_ois_apply_settings(struct cam_ois_ctrl_t *o_ctrl,
 				CAM_ERR(CAM_OIS,
 					"Failed to seq write I2C settings: %d",
 					rc);
-				return rc;
+				goto io_failure;
 			}
 		} else if (i2c_list->op_code == CAM_SENSOR_I2C_POLL) {
 			size = i2c_list->i2c_settings.size;
@@ -421,15 +424,20 @@ static int cam_ois_apply_settings(struct cam_ois_ctrl_t *o_ctrl,
 				if (rc < 0) {
 					CAM_ERR(CAM_OIS,
 						"i2c poll apply setting Fail");
-					return rc;
+					goto io_failure;
 				} else if (rc ==  I2C_COMPARE_MISMATCH) {
 					CAM_ERR(CAM_OIS, "i2c poll mismatch");
 					return rc;
 				}
 			}
 		}
+		cam_cci_record_io_result(&o_ctrl->cci_error, &o_ctrl->io_master_info, rc);
 	}
 
+	return rc;
+
+io_failure:
+	cam_cci_record_io_result(&o_ctrl->cci_error, &o_ctrl->io_master_info, rc);
 	return rc;
 }
 
@@ -1311,6 +1319,11 @@ static int cam_ois_pkt_parse(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		CAM_DBG(CAM_OIS, "CAM_OIS_PACKET_OPCODE_INIT,num_cmd_buf %d",
 			csl_packet->num_cmd_buf);
 
+		if (cam_cci_is_blocked(&o_ctrl->cci_error)) {
+			rc = -ENODEV;
+			goto end;
+		}
+
 		offset = (uint32_t *)&csl_packet->payload;
 		offset += (csl_packet->cmd_buf_offset / sizeof(uint32_t));
 		cmd_desc = (struct cam_cmd_buf_desc *)(offset);
@@ -1581,6 +1594,7 @@ init_done:
 		}
 
 		o_ctrl->cam_ois_state = CAM_OIS_CONFIG;
+		o_ctrl->cci_error.init_failed = false;
 
 		rc = delete_request(&o_ctrl->i2c_fwinit_data);
 		if (rc < 0) {
@@ -1658,6 +1672,7 @@ init_done:
 		}
 		break;
 	case CAM_OIS_PACKET_OPCODE_READ: {
+		bool io_failed = false;
 		uint64_t qtime_ns;
 		struct cam_buf_io_cfg *io_cfg;
 		struct i2c_settings_array i2c_read_settings = { 0 };
@@ -1679,9 +1694,13 @@ init_done:
 			&i2c_read_settings, cmd_desc, csl_packet->num_cmd_buf, &io_cfg[0]);
 		if (!rc)
 			rc = cam_sensor_util_get_current_qtimer_ns(&qtime_ns);
+		if (!rc && cam_cci_is_blocked(&o_ctrl->cci_error))
+			rc = -ENODEV;
 		if (!rc)
 			rc = cam_sensor_i2c_read_write_ois_data(&i2c_read_settings,
-				&o_ctrl->io_master_info);
+				&o_ctrl->io_master_info, &io_failed);
+		if (io_failed)
+			cam_cci_record_io_result(&o_ctrl->cci_error, &o_ctrl->io_master_info, rc);
 		if (!rc && csl_packet->num_io_configs > 1)
 			rc = cam_sensor_util_write_qtimer_to_io_buffer(qtime_ns, &io_cfg[1]);
 
@@ -1710,7 +1729,7 @@ init_done:
 		if ((csl_packet->header.op_code & 0xFFFFFF) ==
 			CAM_OIS_PACKET_OPCODE_OIS_CHANGE_PWM)
 			rc = cam_ois_queue_request(o_ctrl, csl_packet, cmd_desc);
-		else
+		else if (!cam_cci_is_blocked(&o_ctrl->cci_error))
 			rc = cam_parklens_queue(&o_ctrl->parklens, o_ctrl->soc_info.dev,
 				&o_ctrl->io_master_info, cmd_desc, UINT_MAX);
 		goto end;
@@ -1774,7 +1793,10 @@ init_done:
 		goto end;
 
 pwr_dwn:
-	cam_ois_power_down(o_ctrl);
+	if (o_ctrl->cci_error.io_failures)
+		cam_cci_mark_init_failed(&o_ctrl->cci_error, &o_ctrl->io_master_info);
+	if (!cam_ois_power_down(o_ctrl))
+		o_ctrl->cam_ois_state = CAM_OIS_ACQUIRE;
 end:
 	if (postinit.is_settings_valid)
 		delete_request(&postinit);
@@ -1859,6 +1881,7 @@ void cam_ois_shutdown(struct cam_ois_ctrl_t *o_ctrl)
 	power_info->power_down_setting_size = 0;
 	power_info->power_setting_size = 0;
 
+	cam_cci_finish_session(&o_ctrl->cci_error);
 	o_ctrl->cam_ois_state = CAM_OIS_INIT;
 }
 
@@ -1962,6 +1985,7 @@ int cam_ois_driver_cmd(struct cam_ois_ctrl_t *o_ctrl, void *arg)
 		o_ctrl->bridge_intf.device_hdl = -1;
 		o_ctrl->bridge_intf.link_hdl = -1;
 		o_ctrl->bridge_intf.session_hdl = -1;
+		cam_cci_finish_session(&o_ctrl->cci_error);
 		o_ctrl->cam_ois_state = CAM_OIS_INIT;
 		cam_ois_delete_pwm_settings(o_ctrl, true, 0);
 		o_ctrl->last_pwm_flush = 0;

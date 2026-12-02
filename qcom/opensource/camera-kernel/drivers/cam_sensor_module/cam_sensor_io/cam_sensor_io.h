@@ -10,6 +10,14 @@
 #include <media/cam_sensor.h>
 #include "cam_sensor_cmn_header.h"
 
+/* Access under the device mutex or in its drained lens-parking work. */
+struct cam_cci_error_state {
+	unsigned int io_failures;
+	unsigned int failed_sessions;
+	time64_t first_failure;
+	bool init_failed;
+};
+
 /* Master Types */
 #define CCI_MASTER           1
 #define I2C_MASTER           2
@@ -30,6 +38,13 @@ struct camera_io_master {
 	struct cam_sensor_cci_client *cci_client;
 	struct cam_sensor_spi_client *spi_client;
 };
+
+bool cam_cci_is_blocked(const struct cam_cci_error_state *state);
+void cam_cci_record_io_result(struct cam_cci_error_state *state,
+	const struct camera_io_master *io_master, int rc);
+void cam_cci_mark_init_failed(struct cam_cci_error_state *state,
+	const struct camera_io_master *io_master);
+void cam_cci_finish_session(struct cam_cci_error_state *state);
 
 /**
  * @io_master_info: I2C/SPI master information

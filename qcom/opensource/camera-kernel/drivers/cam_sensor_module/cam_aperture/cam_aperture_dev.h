@@ -98,7 +98,6 @@ struct aperture_intf_params {
  * @act_info: Sensor query cap structure
  * @of_node: Node ptr
  * @last_flush_req: Last request to flush
- * @device_error: device error flag
  */
 struct cam_aperture_ctrl_t {
 	char device_name[CAM_CTX_DEV_NAME_MAX_LENGTH];
@@ -106,6 +105,7 @@ struct cam_aperture_ctrl_t {
 	enum cci_i2c_master_t cci_i2c_master;
 	enum cci_device_num cci_num;
 	struct camera_io_master io_master_info;
+	struct cam_cci_error_state cci_error;
 	struct cam_hw_soc_info soc_info;
 	struct mutex aperture_mutex;
 	bool is_i3c_device;
@@ -119,7 +119,6 @@ struct cam_aperture_ctrl_t {
 	struct aperture_intf_params bridge_intf;
 	uint32_t last_flush_req;
 	/* xiaomi add for cci debug start */
-	bool device_error;
 	/* xiaomi add end */
 };
 

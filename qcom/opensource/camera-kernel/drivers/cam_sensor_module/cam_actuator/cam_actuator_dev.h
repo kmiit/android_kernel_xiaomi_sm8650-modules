@@ -109,6 +109,7 @@ struct cam_actuator_ctrl_t {
 	enum cci_i2c_master_t cci_i2c_master;
 	enum cci_device_num cci_num;
 	struct camera_io_master io_master_info;
+	struct cam_cci_error_state cci_error;
 	struct cam_hw_soc_info soc_info;
 	struct mutex actuator_mutex;
 	struct cam_parklens parklens;

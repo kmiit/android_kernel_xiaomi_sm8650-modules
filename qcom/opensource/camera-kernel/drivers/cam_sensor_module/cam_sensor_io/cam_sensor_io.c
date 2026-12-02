@@ -7,7 +7,68 @@
 #include "cam_sensor_io.h"
 #include "cam_sensor_i2c.h"
 #include "cam_sensor_i3c.h"
+#include <linux/moduleparam.h>
 #include <linux/pm_runtime.h>
+#include <linux/timekeeping.h>
+
+#define CAM_CCI_FAILURE_LIMIT 3
+#define CAM_CCI_FAILURE_WINDOW (25 * 60 * 60)
+
+static int cam_cci_io_protect = 1;
+module_param(cam_cci_io_protect, int, 0644);
+
+bool cam_cci_is_blocked(const struct cam_cci_error_state *state)
+{
+	return READ_ONCE(cam_cci_io_protect) == 1 &&
+		(state->io_failures >= CAM_CCI_FAILURE_LIMIT ||
+		 state->failed_sessions >= CAM_CCI_FAILURE_LIMIT);
+}
+
+void cam_cci_record_io_result(struct cam_cci_error_state *state,
+	const struct camera_io_master *io_master, int rc)
+{
+	if (io_master->master_type != CCI_MASTER ||
+	    READ_ONCE(cam_cci_io_protect) != 1)
+		return;
+
+	if (rc >= 0)
+		state->io_failures = 0;
+	else if (state->io_failures < CAM_CCI_FAILURE_LIMIT)
+		state->io_failures++;
+}
+
+void cam_cci_mark_init_failed(struct cam_cci_error_state *state,
+	const struct camera_io_master *io_master)
+{
+	if (io_master->master_type == CCI_MASTER &&
+	    READ_ONCE(cam_cci_io_protect) == 1)
+		state->init_failed = true;
+}
+
+void cam_cci_finish_session(struct cam_cci_error_state *state)
+{
+	bool failed = state->init_failed || state->io_failures >= CAM_CCI_FAILURE_LIMIT;
+	time64_t now;
+
+	state->init_failed = false;
+	state->io_failures = 0;
+	if (READ_ONCE(cam_cci_io_protect) != 1 ||
+	    state->failed_sessions >= CAM_CCI_FAILURE_LIMIT)
+		return;
+
+	if (!failed) {
+		state->failed_sessions = 0;
+		return;
+	}
+
+	now = ktime_get_boottime_seconds();
+	if (state->failed_sessions && now - state->first_failure >= CAM_CCI_FAILURE_WINDOW)
+		state->failed_sessions = 0;
+	if (!state->failed_sessions)
+		state->first_failure = now;
+	if (++state->failed_sessions == CAM_CCI_FAILURE_LIMIT)
+		CAM_WARN(CAM_SENSOR, "Disabling CCI I/O after repeated failed sessions");
+}
 
 struct mutex *camera_io_lock_cci_power(struct camera_io_master *io_master)
 {

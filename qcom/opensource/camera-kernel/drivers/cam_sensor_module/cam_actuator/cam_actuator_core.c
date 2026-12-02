@@ -116,6 +116,7 @@ static int32_t cam_actuator_power_up(struct cam_actuator_ctrl_t *a_ctrl)
 
 	rc = camera_io_init(&a_ctrl->io_master_info);
 	if (rc < 0) {
+		cam_cci_mark_init_failed(&a_ctrl->cci_error, &a_ctrl->io_master_info);
 		CAM_ERR(CAM_ACTUATOR, "cci init failed: rc: %d", rc);
 		goto cci_failure;
 	}
@@ -276,9 +277,11 @@ int32_t cam_actuator_apply_settings(struct cam_actuator_ctrl_t *a_ctrl,
 
 	list_for_each_entry(i2c_list,
 		&(i2c_set->list_head), list) {
-		rc = cam_actuator_i2c_modes_util(
-			&(a_ctrl->io_master_info),
-			i2c_list);
+		if (cam_cci_is_blocked(&a_ctrl->cci_error))
+			break;
+
+		rc = cam_actuator_i2c_modes_util(&a_ctrl->io_master_info, i2c_list);
+		cam_cci_record_io_result(&a_ctrl->cci_error, &a_ctrl->io_master_info, rc);
 		if (rc < 0) {
 			if (a_ctrl->io_master_info.master_type == CCI_MASTER)
 				cam_req_mgr_notify_hw_issue(
@@ -620,11 +623,18 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 			cam_mem_put_cpu_buf(cmd_desc[i].mem_handle);
 		}
 
+		if (cam_cci_is_blocked(&a_ctrl->cci_error)) {
+			delete_request(&a_ctrl->i2c_data.init_settings);
+			rc = -ENODEV;
+			goto end;
+		}
+
 		if (a_ctrl->cam_act_state == CAM_ACTUATOR_ACQUIRE) {
 			rc = cam_actuator_power_up(a_ctrl);
 			if (rc < 0) {
 				CAM_ERR(CAM_ACTUATOR,
 					" Actuator Power up failed");
+				delete_request(&a_ctrl->i2c_data.init_settings);
 				goto end;
 			}
 			a_ctrl->cam_act_state = CAM_ACTUATOR_CONFIG;
@@ -633,9 +643,13 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		rc = cam_actuator_apply_settings(a_ctrl,
 			&a_ctrl->i2c_data.init_settings);
 		if (rc < 0) {
+			cam_cci_mark_init_failed(&a_ctrl->cci_error, &a_ctrl->io_master_info);
+			delete_request(&a_ctrl->i2c_data.init_settings);
 			CAM_ERR(CAM_ACTUATOR, "Cannot apply Init settings");
 			goto end;
 		}
+
+		a_ctrl->cci_error.init_failed = false;
 
 		/* Delete the request even if the apply is failed */
 		rc = delete_request(&a_ctrl->i2c_data.init_settings);
@@ -741,8 +755,9 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 
 		cmd_desc = (struct cam_cmd_buf_desc *)((uint8_t *)&csl_packet->payload +
 			csl_packet->cmd_buf_offset);
-		rc = cam_parklens_queue(&a_ctrl->parklens, a_ctrl->soc_info.dev,
-			&a_ctrl->io_master_info, cmd_desc, 10);
+		if (!cam_cci_is_blocked(&a_ctrl->cci_error))
+			rc = cam_parklens_queue(&a_ctrl->parklens, a_ctrl->soc_info.dev,
+				&a_ctrl->io_master_info, cmd_desc, 10);
 		break;
 	case CAM_ACTUATOR_PACKET_OPCODE_READ: {
 		uint64_t qtime_ns;
@@ -787,6 +802,12 @@ int32_t cam_actuator_i2c_pkt_parse(struct cam_actuator_ctrl_t *a_ctrl,
 		if (rc < 0) {
 			CAM_ERR(CAM_ACTUATOR,
 				"actuator read pkt parsing failed: %d", rc);
+			goto end;
+		}
+
+		if (cam_cci_is_blocked(&a_ctrl->cci_error)) {
+			delete_request(&i2c_read_settings);
+			rc = -ENODEV;
 			goto end;
 		}
 
@@ -875,6 +896,7 @@ void cam_actuator_shutdown(struct cam_actuator_ctrl_t *a_ctrl)
 	power_info->power_down_setting_size = 0;
 	a_ctrl->last_flush_req = 0;
 
+	cam_cci_finish_session(&a_ctrl->cci_error);
 	a_ctrl->cam_act_state = CAM_ACTUATOR_INIT;
 }
 
@@ -995,6 +1017,7 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 		a_ctrl->bridge_intf.device_hdl = -1;
 		a_ctrl->bridge_intf.link_hdl = -1;
 		a_ctrl->bridge_intf.session_hdl = -1;
+		cam_cci_finish_session(&a_ctrl->cci_error);
 		a_ctrl->cam_act_state = CAM_ACTUATOR_INIT;
 		a_ctrl->last_flush_req = 0;
 		kfree(power_info->power_setting);
@@ -1073,6 +1096,12 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 
 		if (a_ctrl->setting_apply_state ==
 			ACT_APPLY_SETTINGS_NOW) {
+			if (cam_cci_is_blocked(&a_ctrl->cci_error)) {
+				delete_request(&a_ctrl->i2c_data.init_settings);
+				rc = -ENODEV;
+				goto release_mutex;
+			}
+
 			rc = cam_actuator_apply_settings(a_ctrl,
 				&a_ctrl->i2c_data.init_settings);
 			if ((rc == -EAGAIN) &&
@@ -1096,6 +1125,8 @@ int32_t cam_actuator_driver_cmd(struct cam_actuator_ctrl_t *a_ctrl,
 					rc);
 				goto release_mutex;
 			}
+			if (cam_cci_is_blocked(&a_ctrl->cci_error))
+				rc = -ENODEV;
 		}
 	}
 		break;

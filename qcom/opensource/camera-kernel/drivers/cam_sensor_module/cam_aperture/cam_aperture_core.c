@@ -120,6 +120,7 @@ static int32_t cam_aperture_power_up(struct cam_aperture_ctrl_t *a_ctrl)
 
 	rc = camera_io_init(&a_ctrl->io_master_info);
 	if (rc < 0) {
+		cam_cci_mark_init_failed(&a_ctrl->cci_error, &a_ctrl->io_master_info);
 		CAM_ERR(CAM_APERTURE, "cci init failed: rc: %d", rc);
 		goto cci_failure;
 	}
@@ -272,7 +273,7 @@ int32_t cam_aperture_apply_settings(struct cam_aperture_ctrl_t *a_ctrl,
 {
 	struct i2c_settings_list *i2c_list;
 	int32_t rc = 0;
-	int32_t j = 0, i = 0;
+	int i;
 
 	if (a_ctrl == NULL || i2c_set == NULL) {
 		CAM_ERR(CAM_APERTURE, "Invalid Args");
@@ -284,66 +285,19 @@ int32_t cam_aperture_apply_settings(struct cam_aperture_ctrl_t *a_ctrl,
 		return -EINVAL;
 	}
 
-	list_for_each_entry(i2c_list, &(i2c_set->list_head), list) {
-		/* xiaomi add I2C trace begin */
-		switch (i2c_list->op_code) {
-		case CAM_SENSOR_I2C_WRITE_RANDOM:
-		case CAM_SENSOR_I2C_WRITE_BURST:
-		case CAM_SENSOR_I2C_WRITE_SEQ: {
-			for (j = 0; j < i2c_list->i2c_settings.size; j++) {
-			}
+	list_for_each_entry(i2c_list, &i2c_set->list_head, list) {
+		if (cam_cci_is_blocked(&a_ctrl->cci_error))
 			break;
-		}
-		case CAM_SENSOR_I2C_READ_RANDOM:
-		case CAM_SENSOR_I2C_READ_SEQ: {
-			for (j = 0; j < i2c_list->i2c_settings.size; j++) {
-			}
-			break;
-		}
-		case CAM_SENSOR_I2C_POLL: {
-			for (j = 0; j < i2c_list->i2c_settings.size; j++) {
-			}
-			break;
-		}
-		default:
-			break;
-		}
-		if (a_ctrl->device_error == false) {
-			rc = cam_aperture_i2c_modes_util(
-				&(a_ctrl->io_master_info), i2c_list);
-			if (rc < 0) {
-				CAM_WARN(CAM_APERTURE,
-					 "Failed to apply settings: %d", rc);
-				/* xiaomi add to ignore the apply setting fail - begin */
-				for (i = 0; i < MAX_RETRY_TIMES; i++) {
-					usleep_range(1000, 1010);
-					rc = cam_aperture_i2c_modes_util(
-						&(a_ctrl->io_master_info),
-						i2c_list);
-					if (rc < 0) {
-						CAM_WARN(
-							CAM_APERTURE,
-							"Failed to apply settings: %d times:%d",
-							rc, i);
-					} else {
-						break;
-					}
-				}
 
-				if (rc < 0) {
-					a_ctrl->device_error = true;
-					CAM_ERR(CAM_APERTURE,
-						"Failed to re-apply settings: %d, skip! device_error = true",
-						rc);
-					rc = 0;
-					break;
-				}
-			} else {
-				CAM_DBG(CAM_APERTURE, "Success:request ID: %d",
-					i2c_set->request_id);
-			}
-		} else {
-			CAM_ERR(CAM_APERTURE, "device is error skip!!");
+		rc = cam_aperture_i2c_modes_util(&a_ctrl->io_master_info, i2c_list);
+		for (i = 0; rc < 0 && i < MAX_RETRY_TIMES; i++) {
+			usleep_range(1000, 1010);
+			rc = cam_aperture_i2c_modes_util(&a_ctrl->io_master_info, i2c_list);
+		}
+		cam_cci_record_io_result(&a_ctrl->cci_error, &a_ctrl->io_master_info, rc);
+		if (rc < 0) {
+			CAM_WARN(CAM_APERTURE, "Failed to apply settings after retries: %d", rc);
+			break;
 		}
 	}
 	return rc;
@@ -684,11 +638,18 @@ put_init_cmd:
 			}
 		}
 
+		if (cam_cci_is_blocked(&a_ctrl->cci_error)) {
+			delete_request(&a_ctrl->i2c_data.init_settings);
+			rc = -ENODEV;
+			goto end;
+		}
+
 		if (a_ctrl->cam_act_state == CAM_APERTURE_ACQUIRE) {
 			rc = cam_aperture_power_up(a_ctrl);
 			if (rc < 0) {
 				CAM_ERR(CAM_APERTURE,
 					" Aperture Power up failed");
+				delete_request(&a_ctrl->i2c_data.init_settings);
 				goto end;
 			}
 			a_ctrl->cam_act_state = CAM_APERTURE_CONFIG;
@@ -697,9 +658,13 @@ put_init_cmd:
 		rc = cam_aperture_apply_settings(
 			a_ctrl, &a_ctrl->i2c_data.init_settings);
 		if (rc < 0) {
+			cam_cci_mark_init_failed(&a_ctrl->cci_error, &a_ctrl->io_master_info);
+			delete_request(&a_ctrl->i2c_data.init_settings);
 			CAM_ERR(CAM_APERTURE, "Cannot apply Init settings");
 			goto end;
 		}
+
+		a_ctrl->cci_error.init_failed = false;
 
 		/* Delete the request even if the apply is failed */
 		rc = delete_request(&a_ctrl->i2c_data.init_settings);
@@ -837,18 +802,12 @@ put_init_cmd:
 			goto end;
 		}
 
-		if (a_ctrl->device_error == false) {
-			rc = cam_sensor_i2c_read_data(&i2c_read_settings,
-						      &a_ctrl->io_master_info);
-			if (rc < 0) {
-				CAM_ERR(CAM_APERTURE, "cannot read data, rc:%d",
-					rc);
-				delete_request(&i2c_read_settings);
-				goto end;
-			}
-		} else {
+		if (cam_cci_is_blocked(&a_ctrl->cci_error))
 			rc = -ENODEV;
-			CAM_ERR(CAM_APERTURE, "device error cannot read data");
+		else
+			rc = cam_sensor_i2c_read_data(&i2c_read_settings, &a_ctrl->io_master_info);
+		if (rc < 0) {
+			CAM_ERR(CAM_APERTURE, "Cannot read data: %d", rc);
 			delete_request(&i2c_read_settings);
 			goto end;
 		}
@@ -919,6 +878,7 @@ void cam_aperture_shutdown(struct cam_aperture_ctrl_t *a_ctrl)
 	power_info->power_down_setting_size = 0;
 	a_ctrl->last_flush_req = 0;
 
+	cam_cci_finish_session(&a_ctrl->cci_error);
 	a_ctrl->cam_act_state = CAM_APERTURE_INIT;
 }
 
@@ -1040,6 +1000,7 @@ int32_t cam_aperture_driver_cmd(struct cam_aperture_ctrl_t *a_ctrl, void *arg)
 		a_ctrl->bridge_intf.device_hdl = -1;
 		a_ctrl->bridge_intf.link_hdl = -1;
 		a_ctrl->bridge_intf.session_hdl = -1;
+		cam_cci_finish_session(&a_ctrl->cci_error);
 		a_ctrl->cam_act_state = CAM_APERTURE_INIT;
 		a_ctrl->last_flush_req = 0;
 
@@ -1111,7 +1072,6 @@ int32_t cam_aperture_driver_cmd(struct cam_aperture_ctrl_t *a_ctrl, void *arg)
 		a_ctrl->last_flush_req = 0;
 		a_ctrl->cam_act_state = CAM_APERTURE_CONFIG;
 
-		a_ctrl->device_error = false;
 	} break;
 	case CAM_CONFIG_DEV: {
 		a_ctrl->setting_apply_state = APT_APPLY_SETTINGS_LATER;
@@ -1128,6 +1088,12 @@ int32_t cam_aperture_driver_cmd(struct cam_aperture_ctrl_t *a_ctrl, void *arg)
 		}
 
 		if (a_ctrl->setting_apply_state == APT_APPLY_SETTINGS_NOW) {
+			if (cam_cci_is_blocked(&a_ctrl->cci_error)) {
+				delete_request(&a_ctrl->i2c_data.init_settings);
+				rc = -ENODEV;
+				goto release_mutex;
+			}
+
 			rc = cam_aperture_apply_settings(
 				a_ctrl, &a_ctrl->i2c_data.init_settings);
 			if ((rc == -EAGAIN) &&
@@ -1154,6 +1120,8 @@ int32_t cam_aperture_driver_cmd(struct cam_aperture_ctrl_t *a_ctrl, void *arg)
 					rc);
 				goto release_mutex;
 			}
+			if (cam_cci_is_blocked(&a_ctrl->cci_error))
+				rc = -ENODEV;
 		}
 	} break;
 	default:
